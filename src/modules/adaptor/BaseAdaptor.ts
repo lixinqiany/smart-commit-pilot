@@ -12,7 +12,7 @@ export type ModelProgress = 'connected' | 'buffered';
 export type OnModelProgress = (event: ModelProgress) => void;
 
 export class ModelResponseError extends Error {
-    constructor(message: string, readonly usage: Usage | null) {
+    constructor(message: string, readonly usage: Usage | null, readonly outputLimitReached = false) {
         super(message);
         this.name = 'ModelResponseError';
     }

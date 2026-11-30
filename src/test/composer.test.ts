@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ComposerGit, Scope, withScratch } from '../modules/composer/git';
 import { collectChanges } from '../modules/composer/changes';
+import { ModelResponseError } from '../modules/adaptor/BaseAdaptor';
 import { requestedDraftCount } from '../modules/composer/draftCount';
 import { DraftPreview, DraftProgress } from '../modules/composer/draftPreview';
 import { buildPlan, parseGroups } from '../modules/composer/plan';
@@ -321,6 +322,64 @@ suite('Split commits', function () {
             return JSON.stringify({ commits: [three[0], three[2]] });
         }, () => {}, { mode: 'refine' });
         assert.deepEqual(refined.groups, previous);
+    });
+
+    test('Validates complete analysis assignments, splits within a file and orders prerequisites locally', async () => {
+        await writeFile(file(), 'a\nb\nc\nd');
+        const { files, snapshot } = await source('working');
+        const drafts = [
+            { purpose: 'Consumer', anchorEdit: 1, dependsOn: [2], message: 'Use API', edits: [1,3] },
+            { purpose: 'API', anchorEdit: 2, dependsOn: [], message: 'Provide API', edits: [2,4] },
+        ];
+        const steps: string[] = [];
+        const result = await planGroups({ files, guidance: 'two commits', convention: '', model: 'test' },
+            { instructions: [] }, async (_, call) => { steps.push(call.step); return JSON.stringify({ drafts }); }, () => {});
+        assert.deepEqual(steps, ['analyze_changes']);
+        assert.deepEqual(result.groups.map(g => g.edits), [[2,4],[1,3]]);
+        assert.equal(result.session.analysis?.some(d => 'edits' in d), false);
+        const plan = await buildPlan(git, snapshot, files, result.groups);
+        assert.equal(plan.drafts[1].tree, snapshot.target);
+    });
+
+    test('Falls back to grouping on incomplete, overlapping, unknown, or mismatched anchor assignments', async () => {
+        await writeFile(file(), 'a\nb\nc');
+        const { files } = await source('working');
+        const intents = [intent('First', 1), intent('Second', 2)];
+        const valid = [{ message: 'First', edits: [1,3] }, { message: 'Second', edits: [2] }];
+        for (const spans of [[[1],[2]], [[1,3],[2,3]], [[1,4],[2]], [[2],[1,3]]]) {
+            const calls: string[] = [];
+            const result = await planGroups({ files, guidance: 'two commits', convention: '', model: 'test' },
+                { instructions: [] }, async (_, call) => {
+                    calls.push(call.step);
+                    return call.step === 'analyze_changes' ? JSON.stringify({ drafts: intents.map((d,i) =>
+                        ({ ...d, message: d.purpose, edits: spans[i] })) }) : JSON.stringify({ commits: valid });
+                }, () => {});
+            assert.deepEqual(calls, ['analyze_changes', 'group_drafts']);
+            assert.deepEqual(result.groups, valid);
+        }
+    });
+
+    test('Recovers once from a model output limit with a lean analysis, and propagates other provider errors', async () => {
+        await writeFile(file(), 'a\nb');
+        const { files } = await source('working');
+        const ctx = { files, guidance: 'two commits', convention: '', model: 'test' };
+        const calls: string[] = [];
+        const result = await planGroups(ctx, { instructions: [] }, async (req, call) => {
+            calls.push(call.step);
+            if (call.step === 'analyze_changes' && call.attempt === 1) { throw new ModelResponseError('output limit', null, true); }
+            if (call.step === 'analyze_changes') {
+                assert.match(String(req.messages.at(-1)?.content), /without message or edits/);
+                return JSON.stringify({ drafts: [intent('A', 1),intent('B', 2)] });
+            }
+            return JSON.stringify({ commits: [{ message: 'A', edits: [1] }, { message: 'B', edits: [2] }] });
+        }, () => {});
+        assert.deepEqual(calls, ['analyze_changes','analyze_changes','group_drafts']);
+        assert.equal(result.groups.length, 2);
+        let attempts = 0;
+        await assert.rejects(planGroups(ctx, { instructions: [] }, async () => {
+            attempts++; throw new ModelResponseError('connection closed', null);
+        }, () => {}), /connection closed/);
+        assert.equal(attempts, 1);
     });
 
     test('Falls back on a dependency cycle and keeps the diff prefix stable on retry', async () => {

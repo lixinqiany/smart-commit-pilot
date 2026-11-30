@@ -1,11 +1,11 @@
 import { l10n } from 'vscode';
-import type { ModelProgress, OnModelProgress } from '../adaptor/BaseAdaptor';
+import { ModelResponseError, type ModelProgress, type OnModelProgress } from '../adaptor/BaseAdaptor';
 import { MessageCreationRequest, MessageRole } from '../adaptor/unified-protocols/request';
 import { ChangedFile } from './changes';
 import { checkCount, requestedDraftCount } from './draftCount';
 import { streamObjects, type DraftPreview, type DraftStep, type Report } from './draftPreview';
 import { draftSource, mergeUnlocked } from './curation';
-import { Group, parseGroups } from './plan';
+import { Group, groupReader, parseGroups } from './plan';
 
 interface DraftIntent {
     purpose: string;
@@ -94,15 +94,20 @@ function json(raw: string) {
 }
 async function decide<T>(request: ReturnType<typeof plannerRequest>, ask: Ask, step: ModelStep, task: string, context: unknown,
     parse: (raw: string) => T, onRetry?: () => void): Promise<T> {
-    const raw = await ask(request(task, context), { step, attempt: 1 });
-    try { return parse(raw); }
-    catch (err) {
+    let raw: string | undefined;
+    try {
+        raw = await ask(request(task, context), { step, attempt: 1 });
+        return parse(raw);
+    } catch (err) {
+        const limitedAnalysis = step === 'analyze_changes' && err instanceof ModelResponseError && err.outputLimitReached;
+        if (raw === undefined && !limitedAnalysis) { throw err; }
         onRetry?.();
-        const correction = { context, invalidResponse: raw.slice(0, 8192), error: err instanceof Error ? err.message : String(err) };
-        return parse(await ask(request(task, correction), { step, attempt: 2 }));
+        const correction = { context, invalidResponse: raw?.slice(0, 8192), error: err instanceof Error ? err.message : String(err) };
+        const retryTask = step === 'analyze_changes' ? task + ' For this retry, return the analysis without message or edits.' : task;
+        return parse(await ask(request(retryTask, correction), { step, attempt: 2 }));
     }
 }
-function readAnalysis(raw: string, files: ChangedFile[], expected?: number): DraftIntent[] {
+function readAnalysis(raw: string, files: ChangedFile[], expected?: number): { analysis: DraftIntent[]; groups?: Group[] } {
     const drafts = json(raw)?.drafts;
     if (Array.isArray(drafts)) { checkCount(drafts.length, expected); }
     const nonempty = (v: unknown) => typeof v === 'string' && !!v.trim();
@@ -113,7 +118,18 @@ function readAnalysis(raw: string, files: ChangedFile[], expected?: number): Dra
         !Array.isArray(d.dependsOn) || !d.dependsOn.every(Number.isSafeInteger) || !supportingThemes(d.supportingThemes) || !available.delete(d.anchorEdit))) {
         throw new Error(l10n.t('Invalid change analysis.'));
     }
-    return drafts;
+    const analysis = drafts.map(({ purpose, anchorEdit, dependsOn, supportingThemes }: DraftIntent) =>
+        ({ purpose, anchorEdit, dependsOn, ...(supportingThemes ? { supportingThemes } : {}) }));
+    if (drafts.every(d => Array.isArray(d.edits) && typeof d.message === 'string')) {
+        const reader = groupReader(files, new Set(analysis.map(d => d.anchorEdit)));
+        try {
+            const groups = drafts.map(reader.read);
+            if (reader.complete() && groups.every((g, i) => g.edits.includes(analysis[i].anchorEdit))) {
+                return { analysis, groups };
+            }
+        } catch { /* Keep the valid analysis and request a complete assignment. */ }
+    }
+    return { analysis };
 }
 // Visit prerequisites of each draft in proposed order. Unknown anchors or cycles need model review.
 function orderByDependencies(groups: Group[], analysis: DraftIntent[]): Group[] | undefined {
@@ -169,6 +185,7 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
     }
     const request = plannerRequest(ctx, editable);
     let analysis = session.analysis;
+    let analyzedGroups: Group[] | undefined;
     let anchors: Set<number> | undefined;
     if (mode === 'initial' && !analysis) {
         let step: DraftStep = 'analysis';
@@ -194,16 +211,20 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
                 }
             });
         };
-        analysis = await decide(request, analyze, 'analyze_changes',
+        const result = await decide(request, analyze, 'analyze_changes',
             [granularity, ctx.split ? 'Plan at least two drafts for the selected changes when feasible.' : '',
                 requiredEditableDraftCount !== undefined ? 'Use exactly requiredEditableDraftCount drafts. Combine supporting themes within those boundaries when there are more themes than slots.' : '',
                 'Choose one distinct representative editable ID (anchorEdit) per draft. If another theme belongs in the same draft, name it in supportingThemes and give the concrete reason it belongs with that behavior. Shared files or dependencies alone do not justify merging.',
                 'Use short purposes. In dependsOn list the numeric anchorEdit IDs of prerequisite drafts. Return {"drafts":[{"purpose":"...","anchorEdit":1,"dependsOn":[],"supportingThemes":[{"purpose":"...","reason":"..."}]}]}. Omit supportingThemes when there are none.',
+                'When you can account for every editable ID, include message (following messageStyle) and edits in each draft. Assign every ID exactly once, keep the draft’s own anchor, and use inclusive ranges such as [1,"3-12"]. Preserve independent changes within the same file. Mention substantial supporting work in the message body when it would be missed by the subject.',
+                'If ownership is uncertain, the assignment is too long, or you are correcting an invalid analysis, omit message and edits. A separate grouping step will handle assignment.',
             ].join(' '), { requiredEditableDraftCount }, raw => readAnalysis(raw, editable, requiredEditableDraftCount), () => {
                 report(l10n.t('The model returned an invalid analysis.'), step);
                 step = 'analysisRetry';
                 report(l10n.t('Retrying change analysis…'), step);
             });
+        analysis = result.analysis;
+        analyzedGroups = locked ? undefined : result.groups;
         const themes = analysis.reduce((count, draft) => count + 1 + (draft.supportingThemes?.length ?? 0), 0);
         report(l10n.t('Change themes ({0}) · Planned drafts ({1})', themes, analysis.length), step);
     }
@@ -217,7 +238,7 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
     }
     const reused = mode === 'initial' && session.analysis ?
         l10n.t('Reusing the previous split plan ({0} drafts). Requesting draft groups…', session.analysis.length) : undefined;
-    if (!preview) { report(reused ?? (mode === 'initial' ? l10n.t('Grouping changes…') : l10n.t('Updating unlocked drafts…'))); }
+    if (!preview && !analyzedGroups) { report(reused ?? (mode === 'initial' ? l10n.t('Grouping changes…') : l10n.t('Updating unlocked drafts…'))); }
     let groupingStarted = false;
     const groupRequest: Ask = preview ? (request, context) => {
         const step = groupingStarted ? 'groupingRetry' : 'grouping';
@@ -247,7 +268,7 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
         repair: 'Fix the reported intermediate errors by reordering drafts or moving the smallest necessary edits. Preserve each existing draft and its purpose.',
     };
     const steps = { initial: 'group_drafts', refine: 'refine_drafts', repair: 'repair_drafts' } as const;
-    const groups = await decide(request, groupRequest, steps[mode], [
+    const groups = analyzedGroups ?? await decide(request, groupRequest, steps[mode], [
         tasks[mode],
         ctx.split ? 'Split the selected draft into at least two independently reviewable commits when feasible.' : '',
         anchors ? 'Output exactly one commit for each ID in requiredAnchorEdits. Each commit must include its own anchor and none of the others.' : '',

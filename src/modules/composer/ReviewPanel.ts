@@ -93,7 +93,7 @@ export class ReviewPanel {
         if (!generation || generation.controller.signal.aborted) { return; }
         if (event.type === 'status') {
             generation.status = event.text;
-            if (event.step && !generation.drafts.length && generation.steps.at(-1)?.text !== event.text) {
+            if (event.step && generation.steps.at(-1)?.text !== event.text) {
                 generation.steps.push(event);
             }
         }

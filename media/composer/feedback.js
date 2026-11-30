@@ -97,9 +97,14 @@ export function generationProgress(labels, stop) {
             return;
         }
         if (current) {
-            if (step === 'analysisRetry') current.purposes?.remove();
+            const rejected = (current.step === 'analysis' && step === 'analysisRetry') ||
+                (current.step === 'grouping' && step === 'groupingRetry');
+            if (rejected) {
+                current.purposes?.remove();
+                current.marker.classList.add('check-warning');
+            }
             current.row.removeAttribute('aria-current');
-            current.marker.replaceChildren(icon('check'));
+            current.marker.replaceChildren(icon(rejected ? 'warning' : 'check'));
             current.detail.hidden = current.detail.textContent === current.startedWith;
             current.time.textContent = elapsedText(at - current.at);
         }
@@ -132,7 +137,7 @@ export function generationProgress(labels, stop) {
         setStatus(text, step, at, purpose) {
             if (cancel.disabled) return;
             if (status.textContent !== text) status.textContent = text;
-            if (step && !view.reviewing) {
+            if (step) {
                 setStep(step, text, Number.isFinite(at) ? at : elapsed());
                 if (purpose) {
                     if (!current.purposes) {

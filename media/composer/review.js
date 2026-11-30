@@ -315,8 +315,11 @@ function updateReviewedDrafts(data) {
     }
 }
 function showWaiting(labels) {
-    generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
-    generation.setStatus(labels.readingChanges, 'changes', 0);
+    if (!generation) {
+        generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
+        generation.setStatus(labels.readingChanges, 'changes', 0);
+    }
+    generation.reviewing = false;
     const panel = el('section', 'generation-waiting');
     const card = el('div', 'generation-waiting-card');
     card.append(el('h1', '', labels.progressTitle), generation.trace, generation.root);
@@ -347,6 +350,7 @@ function startGeneration(data) {
     showGeneratingReview();
 }
 function updateGeneration(event) {
+    if (generation.cancel.disabled) return;
     if (event.type === 'status') {
         generation.setStatus(event.text, event.step, plan ? event.at - plan.startedAt : undefined, event.purpose);
     } else if (event.type === 'append') {
@@ -374,6 +378,11 @@ function updateGeneration(event) {
         updateDraftCheck(nav.children[event.index], draft);
         if (event.index === active) detail.querySelector('.verification').replaceWith(draftVerification(draft));
     } else if (event.type === 'replace') {
+        if (!event.drafts.length) {
+            plan.drafts = [];
+            if (generation.reviewing) showWaiting(plan.labels);
+            return;
+        }
         if (!generation.reviewing) {
             plan.drafts = event.drafts;
             showGeneratingReview();

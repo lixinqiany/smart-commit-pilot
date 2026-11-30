@@ -7,6 +7,13 @@ Group related changes under Unreleased during development and assign one version
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-11-30
+
+### Fixed
+
+- Keep streaming the commit message when VS Code briefly shows an earlier preview in Source Control. Editing the message by hand still stops generation and preserves the edit.
+- Use the selected Composer model immediately after an extension update, even when the current window still has the old settings. Once VS Code loads the new setting, save the selection at its original scope.
+
 ## [0.3.3] - 2026-11-30
 
 ### Added

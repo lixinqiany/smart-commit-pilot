@@ -209,6 +209,13 @@ export function reviewActions(l, send, previous, elapsedMs, requiredCount) {
     });
     return {
         root,
+        finishRefinement() {
+            kind.value = 'groups';
+            target.input.value = '';
+            input.value = '';
+            syncKind();
+            showForm(false);
+        },
         get state() { return {open: !form.hidden, text: input.value, kind: kind.value, count: target.input.value}; },
         update(busy, drafts) {
             target.input.disabled = busy || kind.value === 'messages';

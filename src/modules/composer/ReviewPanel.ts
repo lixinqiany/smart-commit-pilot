@@ -109,7 +109,18 @@ export class ReviewPanel {
     }
 
     private display(plan: Plan | undefined, active = 0): void {
-        if (plan && !this.lifetime.signal.aborted) { this.plan = plan; this.show(active); }
+        if (!plan || this.lifetime.signal.aborted) { return; }
+        const before = this.plan;
+        this.plan = plan;
+        // A message edit or lock toggle keeps the exact reviewed files and checks.
+        if (before && before.snapshot === plan.snapshot && before.session === plan.session &&
+            before.warning === plan.warning && before.drafts.length === plan.drafts.length &&
+            plan.drafts.every((draft, i) => draft.files === before.drafts[i].files &&
+                draft.edits === before.drafts[i].edits && draft.check === before.drafts[i].check)) {
+            const baseRevision = this.revision;
+            void this.panel.webview.postMessage({ type: 'draftUpdates', baseRevision, revision: ++this.revision, active,
+                drafts: plan.drafts.map(({ message, locked }) => ({ message, locked })) });
+        } else { this.show(active); }
     }
 
     private async receive(action: Action | null): Promise<void> {

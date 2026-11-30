@@ -291,6 +291,29 @@ function renderPlan(data) {
             ?.querySelector('summary')?.focus({preventScroll: true});
     } else if (focusedMessage) { detail.querySelector('.message')?.focus({preventScroll: true}); }
 }
+function updateReviewedDrafts(data) {
+    if (plan?.revision !== data.baseRevision || plan.drafts.length !== data.drafts.length) {
+        vscode.postMessage({type: 'ready'});
+        return;
+    }
+    const lockChanged = data.drafts.some((draft, i) => !!draft.locked !== !!plan.drafts[i].locked);
+    busy = false;
+    plan.revision = data.revision;
+    for (const [i, draft] of plan.drafts.entries()) {
+        Object.assign(draft, data.drafts[i]);
+        nav.children[i].querySelector('.subject').textContent = subject(draft);
+    }
+    if (lockChanged) {
+        showDrafts(data.active, false, saveDetail());
+        detail.querySelector('.lock-draft')?.focus({preventScroll: true});
+    } else {
+        const input = detail.querySelector('.message');
+        input.value = plan.drafts[active].message;
+        input.rows = Math.min(9, Math.max(3, input.value.split('\n').length));
+        updateControls();
+        if (pending === 'refine') actions.finishRefinement();
+    }
+}
 function showWaiting(labels) {
     generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
     generation.setStatus(labels.readingChanges, 'changes', 0);
@@ -396,6 +419,7 @@ window.addEventListener('message', ({data}) => {
         detail.querySelector('.message').value = rewordPreview;
     }
     if (data.type === 'plan') renderPlan(data);
+    if (data.type === 'draftUpdates') updateReviewedDrafts(data);
     if (data.type === 'error') { alert.textContent = data.text; alert.hidden = false; }
     if (data.type === 'idle') {
         if (pending === 'reword') {

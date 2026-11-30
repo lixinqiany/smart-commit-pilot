@@ -114,7 +114,7 @@ export class Composition {
             // Retry a failed or interrupted attempt with a fresh analysis next time.
             this.lastAnalysis = undefined;
             let checkingBase = true;
-            const baseReady = validator.prepareBase(snapshot.base).finally(() => { checkingBase = false; });
+            const baseReady = validator.prepareSnapshot(snapshot).finally(() => { checkingBase = false; });
             const result = await planGroups(ctx, { analysis, instructions: [] }, ask, report, { preview });
             signal.throwIfAborted();
             const total = result.groups.length;

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { access, mkdir, symlink } from 'node:fs/promises';
 import { join, posix, sep } from 'node:path';
 import { env, l10n } from 'vscode';
-import { ComposerGit, withScratch } from './git';
+import { ComposerGit, type Snapshot, withScratch } from './git';
 import { mapConcurrent } from './mapConcurrent';
 import { Draft, Group, Plan } from './plan';
 
@@ -71,6 +71,7 @@ function key(issue: Issue) { return JSON.stringify([issue.file, issue.code, issu
 
 export class SequenceValidator {
     private readonly cache = new Map<string, TreeCheck>();
+    private target?: { tree: string; ready: Promise<void> };
     constructor(private readonly git: ComposerGit, private readonly signal: AbortSignal, private readonly previous?: Plan) {}
     private async result(tree: string) {
         const cached = this.cache.get(tree);
@@ -79,9 +80,15 @@ export class SequenceValidator {
         this.cache.set(tree, result);
         return result;
     }
-    async prepareBase(tree: string) {
+    private async warm(tree: string) {
         // verify() retries a failed speculative read and reports a persistent error.
         try { await this.result(tree); } catch { /* Planning can still finish. */ }
+    }
+    prepareSnapshot({ base, target }: Snapshot): Promise<void> {
+        const baseReady = this.warm(base);
+        // Both endpoint trees are known before the model assigns any edits.
+        if (target !== base) { this.target = { tree: target, ready: this.warm(target) }; }
+        return baseReady;
     }
     async verify(plan: Plan, report: (text: string) => void, onCheck?: CheckProgress): Promise<Plan> {
         this.signal.throwIfAborted();
@@ -102,6 +109,7 @@ export class SequenceValidator {
             if (checked) { onCheck?.(index, checked); return { ...draft, check: checked }; }
             if (onCheck) { onCheck(index); }
             else { report(l10n.t('Checking commit {0} of {1}…', index + 1, plan.drafts.length)); }
+            if (this.target?.tree === draft.tree) { await this.target.ready; }
             const result = await this.result(draft.tree);
             this.signal.throwIfAborted();
             const counts = new Map<string, number>();
@@ -117,7 +125,14 @@ export class SequenceValidator {
             return { ...draft, check };
         };
 
-        const drafts = await mapConcurrent(plan.drafts, 2, verifyDraft);
+        const drafts = [...plan.drafts];
+        const order = [...drafts.keys()];
+        // Put the already-running final check in the first pair of workers. With one or
+        // two drafts it already has a slot, so keep their original progress order.
+        if (this.target && order.length > 2 && this.target.tree === drafts.at(-1)?.tree) {
+            order.unshift(order.pop()!);
+        }
+        await mapConcurrent(order, 2, async index => { drafts[index] = await verifyDraft(drafts[index], index); });
         return { ...plan, drafts, baseline: base };
     }
 }

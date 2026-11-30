@@ -430,6 +430,42 @@ suite('Split commits', function () {
         assert.deepEqual(checked.drafts[1].check?.issues, []);
     });
 
+    test('Warms both endpoints once, bounds overlapping checks, and keeps results in draft order', async () => {
+        await writeFile(join(root, 'package.json'), '{\n"private":true\n}\n');
+        const { snapshot, files } = await source('working');
+        const groups = [1,2,3].map(id => ({ message: 'Part ' + id, edits: [id] }));
+        const plan = await buildPlan(git, snapshot, files, groups);
+        let release!: () => void;
+        const targetGate = new Promise<void>(resolve => { release = resolve; });
+        const read = git.run.bind(git);
+        const trees: string[] = [];
+        let active = 0, peak = 0;
+        git.run = async (args, ...rest) => {
+            if (args[0] !== 'ls-tree') { return read(args, ...rest); }
+            const tree = args.at(-1)!;
+            trees.push(tree);
+            peak = Math.max(peak, ++active);
+            try {
+                if (tree === snapshot.target) { await targetGate; }
+                if (tree === plan.drafts[0].tree) {
+                    await new Promise<void>(resolve => setImmediate(resolve));
+                    release();
+                }
+                return await read(args, ...rest);
+            } finally { active--; }
+        };
+        try {
+            const validator = new SequenceValidator(git, new AbortController().signal);
+            await validator.prepareSnapshot(snapshot);
+            assert.deepEqual(trees, [snapshot.base, snapshot.target]);
+            const checked = await validator.verify(plan, () => {});
+            assert.equal(peak, 2);
+            assert.equal(trees.length, 4);
+            assert.deepEqual(new Set(trees), new Set([snapshot.base, ...plan.drafts.map(d => d.tree)]));
+            assert.deepEqual(checked.drafts.map(d => d.check?.issues.length), [1,1,0]);
+        } finally { release(); }
+    });
+
     test('Retries incomplete checks and starts fresh for a new capture of the same trees', async () => {
         await stagePair();
         const plan = await pair();

@@ -59,10 +59,22 @@ export class BranchesView implements vscode.Disposable {
             this.command('switch', node => this.switchBranch(node?.kind === 'local' ? node : undefined)),
             this.command('create', node => this.createBranch(node?.kind === 'local' ? node : undefined)),
             this.command('addRemote', node => this.addRemote(node?.repo)),
+            this.command('fetchAll', async node => {
+                const repo = node?.repo ?? await this.pickRepo();
+                if (!repo) {
+                    return;
+                }
+                await vscode.window.withProgress({ location: { viewId: VIEW } }, () => repo.fetch({ all: true }));
+            }),
             this.command('switchTo', node => this.switchBranch(node)),
             this.command('fetch', async node => {
                 if (node?.kind === 'branch') {
                     await this.git.fetchBranch(node.repo, node.branch);
+                }
+            }),
+            this.command('pull', async node => {
+                if (node?.kind === 'branch') {
+                    await this.git.pullBranch(node.repo, node.branch.ref);
                 }
             }),
             this.command('createFrom', node => this.createBranch(node)),
@@ -158,6 +170,9 @@ export class BranchesView implements vscode.Disposable {
         const items = [{ label: t('Create branch from {0}…', branch.name), action: 'create' }];
         if (branch.fetchRemote) {
             items.unshift({ label: t('Fetch {0}', branch.name), action: 'fetch' });
+            if (!branch.remote) {
+                items.unshift({ label: t('Pull {0}', branch.name), action: 'pull' });
+            }
         }
         if (!branch.current) {
             let label = t('Switch to {0}', branch.name);
@@ -183,6 +198,8 @@ export class BranchesView implements vscode.Disposable {
             await this.switchBranch(node);
         } else if (pick?.action === 'fetch') {
             await this.git.fetchBranch(repo, branch);
+        } else if (pick?.action === 'pull') {
+            await this.git.pullBranch(repo, branch.ref);
         } else if (pick?.action === 'delete') {
             await this.deleteBranch(node);
         }

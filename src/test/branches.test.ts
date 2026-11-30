@@ -422,6 +422,107 @@ suite('Branch panel', function () {
         }
     });
 
+    test('Title-bar Fetch refreshes all remotes while preserving the checked-out branch and working files', async () => {
+        const checkout = join(dir, '.git', 'toolbar-checkout');
+        const remoteRef = 'refs/heads/toolbar-update';
+        const tip = git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Incoming update');
+        try {
+            git('clone', '--quiet', '--branch', 'main', dir, checkout);
+            git('-C', checkout, 'remote', 'add', 'mirror', dir);
+            const target = await service.api.openRepository(vscode.Uri.file(checkout));
+            assert.ok(target);
+            const before = git('-C', checkout, 'rev-parse', 'HEAD');
+            await writeFile(join(checkout, 'notes'), 'local edit\n');
+            git('update-ref', remoteRef, tip);
+
+            await vscode.commands.executeCommand('smart-commit-pilot.branches.fetchAll', { kind: 'repo', repo: target });
+
+            for (const remote of ['origin', 'mirror']) {
+                assert.equal(git('-C', checkout, 'rev-parse', 'refs/remotes/' + remote + '/toolbar-update'), tip);
+            }
+            assert.equal(git('-C', checkout, 'rev-parse', 'HEAD'), before);
+            assert.equal(git('-C', checkout, 'branch', '--show-current'), 'main');
+            assert.equal(await readFile(join(checkout, 'notes'), 'utf8'), 'local edit\n');
+        } finally {
+            git('update-ref', '-d', remoteRef, tip);
+        }
+    });
+
+    test('Fetch reveals Pull, which updates the selected local branch and its checked-out files', async () => {
+        const base = git('rev-parse', 'main');
+        const tree = new BranchTree(service, 'local', false);
+        const remote = 'pull-test';
+        await repo.addRemote(remote, dir);
+        try {
+            git('switch', '-c', 'server/pull', 'main');
+            await writeFile(join(dir, 'incoming.txt'), 'from upstream\n');
+            git('add', 'incoming.txt');
+            git('commit', '-qm', 'Incoming file');
+            const tip = git('rev-parse', 'HEAD');
+            git('config', 'remote.' + remote + '.fetch', '+refs/heads/server/*:refs/remotes/' + remote + '/mapped/*');
+            git('update-ref', 'refs/remotes/pull-test/mapped/pull', base);
+            git('switch', '-c', 'pull/current', '--track', 'pull-test/mapped/pull');
+            git('branch', '--track', 'pull/background', 'pull-test/mapped/pull');
+            const row = async (name: string) => {
+                const branch = (await service.getBranches(repo)).find(b => b.name === name)!;
+                return { kind: 'branch' as const, repo, branch, label: name };
+            };
+            const current = await row('pull/current');
+            assert.equal(tree.getTreeItem(current).contextValue, 'pilotCurrentBranchFetchable');
+            await vscode.commands.executeCommand('smart-commit-pilot.branches.fetch', current);
+            assert.equal(tree.getTreeItem(await row('pull/current')).contextValue, 'pilotCurrentBranchBehind');
+            assert.equal(git('rev-parse', 'HEAD'), base);
+
+            const background = await row('pull/background');
+            assert.equal(tree.getTreeItem(background).contextValue, 'pilotBranchBehind');
+            await vscode.commands.executeCommand('smart-commit-pilot.branches.pull', background);
+            assert.equal(git('rev-parse', 'pull/background'), tip);
+            assert.equal(tree.getTreeItem(await row('pull/background')).contextValue, 'pilotBranchFetchable');
+            assert.equal(git('branch', '--show-current'), 'pull/current');
+            assert.equal(git('rev-parse', 'HEAD'), base);
+            await assert.rejects(readFile(join(dir, 'incoming.txt')), { code: 'ENOENT' });
+
+            await vscode.commands.executeCommand('smart-commit-pilot.branches.pull', current);
+            assert.equal(git('rev-parse', 'HEAD'), tip);
+            assert.equal(await readFile(join(dir, 'incoming.txt'), 'utf8'), 'from upstream\n');
+            assert.equal(tree.getTreeItem(await row('pull/current')).contextValue, 'pilotCurrentBranchFetchable');
+        } finally {
+            git('switch', 'main');
+            git('remote', 'remove', remote);
+            tree.dispose();
+        }
+    });
+
+    test('Background pull protects diverged branches and branches checked out in another worktree', async () => {
+        const base = git('rev-parse', 'main');
+        const local = git('commit-tree', 'main^{tree}', '-p', base, '-m', 'Local tip');
+        const upstream = git('commit-tree', 'main^{tree}', '-p', base, '-m', 'Remote tip');
+        const ref = 'refs/heads/pull/protected';
+        const remote = 'pull-protected';
+        const worktree = join(dir, 'linked-pull');
+        await repo.addRemote(remote, dir);
+        try {
+            git('update-ref', 'refs/heads/server/protected', upstream);
+            git('update-ref', 'refs/remotes/' + remote + '/server/protected', upstream);
+            git('update-ref', ref, local);
+            git('branch', '--set-upstream-to=' + remote + '/server/protected', 'pull/protected');
+            await assert.rejects(service.pullBranch(repo, ref), /non-fast-forward/);
+            assert.equal(git('rev-parse', ref), local);
+
+            git('worktree', 'add', '-q', worktree, 'pull/protected');
+            try {
+                await assert.rejects(service.pullBranch(repo, ref), { message: vscode.l10n.t(
+                    'Pull {0} from the worktree where it is checked out.', 'pull/protected') });
+                assert.equal(git('rev-parse', ref), local);
+                assert.equal(git('rev-parse', 'HEAD'), base);
+            } finally {
+                git('worktree', 'remove', worktree);
+            }
+        } finally {
+            git('remote', 'remove', remote);
+        }
+    });
+
     test('Local deletion protects unmerged commits, changed tips, and checked-out worktrees', async () => {
         const localOnly = { force: false };
         const forced = { ...localOnly, force: true };

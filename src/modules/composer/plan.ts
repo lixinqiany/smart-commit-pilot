@@ -5,12 +5,12 @@ import { ChangedFile, renderFile } from './changes';
 import { ComposerGit, Snapshot, withScratch } from './git';
 import { FileSelection, previewSelections } from './selection';
 import type { PlanningSession } from './planner';
-import type { DraftCheck } from './validation';
+import type { DraftCheck, TreeCheck } from './validation';
 
 export interface Group { message: string; edits: number[]; locked?: boolean }
 export interface DraftFile extends FileSelection { path: string; patch: string }
 export interface Draft extends Group { tree: string; files: DraftFile[]; check?: DraftCheck }
-export interface Plan { snapshot: Snapshot; source: ChangedFile[]; drafts: Draft[]; session?: PlanningSession; warning?: string }
+export interface Plan { snapshot: Snapshot; source: ChangedFile[]; drafts: Draft[]; baseline?: TreeCheck; session?: PlanningSession; warning?: string }
 
 function invalidSplit() {
     return new Error(l10n.t('The model returned an incomplete or overlapping split. Generate a new plan.'));
@@ -76,7 +76,9 @@ export async function buildPlan(git: ComposerGit, snapshot: Snapshot, files: Cha
                     removals.push('0 ' + '0'.repeat(before.oid.length) + '\t' + before.path + '\0');
                 }
                 if (after.mode !== '000000') {
-                    const oid = file.original ? await git.text(['hash-object', '-w', '--stdin'], renderFile(file, included)) : after.oid;
+                    // The captured target already contains the exact blob once all edits to this file are present.
+                    const partial = file.original && file.edits.some(edit => !included.has(edit.id));
+                    const oid = partial ? await git.text(['hash-object', '-w', '--stdin'], renderFile(file, included)) : after.oid;
                     entries.push(after.mode + ' ' + oid + '\t' + after.path + '\0');
                 }
             }

@@ -73,6 +73,26 @@ suite('Split commits', function () {
         assert.equal(await git.text(['diff', '--cached']), '');
     });
 
+    test('Reuses complete file blobs and hashes only intermediate contents', async () => {
+        await stagePair();
+        await writeFile(join(root, 'extra.md'), 'one new file\n');
+        const { snapshot, files } = await source('working');
+        const editIds = files.find(f => f.after.path === filename)!.edits.map(edit => edit.id);
+        const extra = files.find(f => f.after.path === 'extra.md')!.edits[0].id;
+        const run = git.run.bind(git);
+        const hashed: string[] = [];
+        git.run = (args, data, index) => {
+            if (args[0] === 'hash-object') { hashed.push(String(data)); }
+            return run(args, data, index);
+        };
+        const plan = await buildPlan(git, snapshot, files, [
+            { message: 'Retry requests', edits: [extra, editIds[0]] },
+            { message: 'Show panel', edits: [editIds[1]] },
+        ]);
+        assert.deepEqual(hashed, [original.replace('0', '3')]);
+        assert.equal(plan.drafts[1].tree, snapshot.target);
+    });
+
     test('Includes untracked files in working-tree scope and supports first commits on an unborn branch', async () => {
         await writeFile(file(), target);
         await writeFile(join(root,'image.bin'), Buffer.from([0,255,4]));
@@ -408,6 +428,27 @@ suite('Split commits', function () {
         const checked = await new SequenceValidator(git, new AbortController().signal).verify(draft, () => {});
         assert.deepEqual(checked.drafts[0].check?.issues.map(i => i.file), ['package.json']);
         assert.deepEqual(checked.drafts[1].check?.issues, []);
+    });
+
+    test('Retries incomplete checks and starts fresh for a new capture of the same trees', async () => {
+        await stagePair();
+        const plan = await pair();
+        const signal = new AbortController().signal;
+        const previous = await new SequenceValidator(git, signal).verify(plan, () => {});
+        const run = git.run.bind(git);
+        const read: string[] = [];
+        git.run = (args, data, index) => {
+            if (args[0] === 'ls-tree') { read.push(args.at(-1)!); }
+            return run(args, data, index);
+        };
+        previous.drafts[0].check!.skipped = 'simulated incomplete check';
+        const checked = await new SequenceValidator(git, signal, previous).verify(plan, () => {});
+        assert.deepEqual(read, [plan.drafts[0].tree]);
+        assert.equal(checked.drafts[0].check?.skipped, undefined);
+        read.length = 0;
+        const fresh = await withScratch(dir => git.capture('staged', join(dir, 'index')));
+        await new SequenceValidator(git, signal, checked).verify({ ...plan, snapshot: fresh }, () => {});
+        assert.deepEqual(new Set(read), new Set([fresh.base, ...plan.drafts.map(draft => draft.tree)]));
     });
 
     test('Working-tree scope reviews the disk version of partially staged files and preserves renames and modes', async () => {

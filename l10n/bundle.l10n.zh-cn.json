@@ -244,6 +244,7 @@
   "Return one message for each unlocked draft.": "请为每笔未锁定的草稿返回一条提交说明。",
   "Choose regrouping to change the draft count.": "要更改草稿数量，请选择「调整分组」。",
   "Updating commit messages\u2026": "正在更新提交说明…",
+  "Draft diffs ready. Checking the starting version\u2026": "草稿差异已就绪，正在校验起始版本…",
   "Invalid change analysis.": "模型返回的依赖分析格式有误。",
   "Invalid commit order.": "模型返回的提交顺序有遗漏或重复。",
   "Draft purposes received: {0}": "已收到 {0} 个草稿意图",

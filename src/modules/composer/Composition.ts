@@ -77,7 +77,16 @@ export class Composition {
     async start(scope: Scope, guidance: string, manual: boolean, signal: AbortSignal,
         onProgress?: (event: DraftProgress) => void, targetCount?: number) {
         return this.runTask(manual ? 'group_manually' : 'generate_commit_drafts', scope, signal, async (signal, notification, task) => {
-            const publish = (event: DraftProgress) => { if (!signal.aborted) { onProgress?.(event); } };
+            const started = performance.now();
+            let firstDraft = true;
+            const publish = (event: DraftProgress) => {
+                if (signal.aborted) { return; }
+                if (firstDraft && (event.type === 'append' || (event.type === 'replace' && event.drafts.length))) {
+                    firstDraft = false;
+                    task.progress('first_draft_ready', { elapsedMs: Math.round(performance.now() - started) });
+                }
+                onProgress?.(event);
+            };
             const report: Report = (text, step) => {
                 notification(text, step);
                 publish({ type: 'status', text, at: performance.now(), ...(step ? { step } : {}) });
@@ -104,19 +113,22 @@ export class Composition {
             task.progress('plan_drafts', { mode: 'deep', reusedAnalysis: !!analysis, files: files.length });
             // Retry a failed or interrupted attempt with a fresh analysis next time.
             this.lastAnalysis = undefined;
-            const [result] = await Promise.all([
-                planGroups(ctx, { analysis, instructions: [] }, ask, report, { preview }),
-                validator.prepareBase(snapshot.base),
-            ]);
+            let checkingBase = true;
+            const baseReady = validator.prepareBase(snapshot.base).finally(() => { checkingBase = false; });
+            const result = await planGroups(ctx, { analysis, instructions: [] }, ask, report, { preview });
             signal.throwIfAborted();
             const total = result.groups.length;
             const reportDiffs = (ready: number) => report(t('Preparing draft diffs ({0}/{1})…', ready, total));
             reportDiffs(0);
             const plan = await buildPlan(this.git, snapshot, files, result.groups, (draft, index) => {
                 signal.throwIfAborted();
+                if (index === 0) { task.progress('first_diff_ready', { elapsedMs: Math.round(performance.now() - started) }); }
                 if (onProgress) { publish({ type: 'diff', index, files: draft.files.map(({ path, patch }) => ({ path, patch })) }); }
                 if (index + 1 < total) { reportDiffs(index + 1); }
             });
+            if (checkingBase) { report(t('Draft diffs ready. Checking the starting version…')); }
+            await baseReady;
+            signal.throwIfAborted();
             let checked = 0;
             const onCheck: CheckProgress | undefined = onProgress ? (index, result) => {
                 publish({ type: 'check', index, result });
@@ -152,7 +164,7 @@ export class Composition {
             const session = plan.session ?? { instructions: [] };
             const result = await planGroups(ctx, session, ask, report, { mode: 'refine', feedback: intermediateErrors(plan) });
             const revised = await buildPlan(this.git, plan.snapshot, plan.source, result.groups);
-            return this.review(revised, result.session, ctx, ask, new SequenceValidator(this.git, signal), report);
+            return this.review(revised, result.session, ctx, ask, new SequenceValidator(this.git, signal, plan), report);
         });
     }
 
@@ -203,7 +215,7 @@ export class Composition {
             if (result.groups.length < 2) { throw new Error(t('AI kept these changes together. Describe what to separate and try again.')); }
             const groups = [...plan.drafts.slice(0, index), ...result.groups, ...plan.drafts.slice(index + 1)];
             const updated = await buildPlan(this.git, plan.snapshot, plan.source, groups);
-            return new SequenceValidator(this.git, signal).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
+            return new SequenceValidator(this.git, signal, plan).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
         });
     }
 
@@ -225,7 +237,7 @@ export class Composition {
     rebuild(plan: Plan, groups: Group[], signal: AbortSignal) {
         return withProgress(signal, async (signal, report) => {
             const updated = await buildPlan(this.git, plan.snapshot, plan.source, groups);
-            return new SequenceValidator(this.git, signal).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
+            return new SequenceValidator(this.git, signal, plan).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
         });
     }
 

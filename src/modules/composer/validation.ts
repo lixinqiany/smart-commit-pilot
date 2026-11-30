@@ -9,7 +9,7 @@ import { Draft, Group, Plan } from './plan';
 interface Issue { file?: string; line?: number; code: string; message: string; missing?: string }
 export interface DraftCheck { checks: string[]; issues: Issue[]; existing: number; skipped?: string }
 export type CheckProgress = (index: number, result?: DraftCheck) => void;
-type Result = Omit<DraftCheck, 'existing'>;
+export type TreeCheck = Omit<DraftCheck, 'existing'>;
 const manifests = /(^|\/)(package|composer)\.json$/;
 
 function runCompiler(library: string, root: string, configs: string[], signal: AbortSignal): Promise<Issue[]> {
@@ -26,7 +26,7 @@ function runCompiler(library: string, root: string, configs: string[], signal: A
     });
 }
 
-async function checkTree(git: ComposerGit, tree: string, signal: AbortSignal): Promise<Result> {
+async function checkTree(git: ComposerGit, tree: string, signal: AbortSignal): Promise<TreeCheck> {
     signal.throwIfAborted();
     const paths = (await git.text(['ls-tree', '-r', '-z', '--name-only', tree])).split('\0');
     const checks = ['Git'];
@@ -70,8 +70,8 @@ async function checkTree(git: ComposerGit, tree: string, signal: AbortSignal): P
 function key(issue: Issue) { return JSON.stringify([issue.file, issue.code, issue.message]); }
 
 export class SequenceValidator {
-    private readonly cache = new Map<string, Result>();
-    constructor(private readonly git: ComposerGit, private readonly signal: AbortSignal) {}
+    private readonly cache = new Map<string, TreeCheck>();
+    constructor(private readonly git: ComposerGit, private readonly signal: AbortSignal, private readonly previous?: Plan) {}
     private async result(tree: string) {
         const cached = this.cache.get(tree);
         if (cached) { return cached; }
@@ -84,10 +84,22 @@ export class SequenceValidator {
         try { await this.result(tree); } catch { /* Planning can still finish. */ }
     }
     async verify(plan: Plan, report: (text: string) => void, onCheck?: CheckProgress): Promise<Plan> {
+        this.signal.throwIfAborted();
+        // A new capture starts a new review. Only reuse completed checks within the same captured snapshot.
+        const previous = this.previous?.snapshot === plan.snapshot ? this.previous : undefined;
+        const reusable = new Map<string, DraftCheck>();
+        if (previous?.baseline && !previous.baseline.skipped) {
+            this.cache.set(plan.snapshot.base, previous.baseline);
+            for (const draft of previous.drafts) {
+                if (draft.check && !draft.check.skipped) { reusable.set(draft.tree, draft.check); }
+            }
+        }
         if (!this.cache.has(plan.snapshot.base)) { report(l10n.t('Checking the starting tree…')); }
         const base = await this.result(plan.snapshot.base);
         const verifyDraft = async (draft: Draft, index: number): Promise<Draft> => {
             this.signal.throwIfAborted();
+            const checked = reusable.get(draft.tree);
+            if (checked) { onCheck?.(index, checked); return { ...draft, check: checked }; }
             if (onCheck) { onCheck(index); }
             else { report(l10n.t('Checking commit {0} of {1}…', index + 1, plan.drafts.length)); }
             const result = await this.result(draft.tree);
@@ -106,7 +118,7 @@ export class SequenceValidator {
         };
 
         const drafts = await mapConcurrent(plan.drafts, 2, verifyDraft);
-        return { ...plan, drafts };
+        return { ...plan, drafts, baseline: base };
     }
 }
 

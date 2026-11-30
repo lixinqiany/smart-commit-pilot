@@ -341,17 +341,19 @@ suite('Commit model calls', () => {
         } finally { await rm(root, { recursive: true, force: true }); }
     });
 
-    test('Protects message-only edits, locked messages and the selected draft count', async function () {
+    test('Shows diffs while the baseline is busy, then reuses checked trees and protects message-only edits', async function () {
         this.timeout(20000);
         const root = await mkdtemp(join(tmpdir(), 'pilot-review-cycle-'));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
         try {
             const git = new ComposerGit(root, 'git');
             await git.run(['init', '-q']);
             for (const path of ['a','b','c']) { await writeFile(join(root, path), 'one line'); }
             const original = git.run.bind(git);
-            let treeReads = 0;
+            let treeReads = 0, diffBeforeBaseline = false;
             git.run = async (args, ...rest) => {
-                if (args[0] === 'ls-tree') { treeReads++; }
+                if (args[0] === 'ls-tree' && ++treeReads === 1) { await gate; }
                 return original(args, ...rest);
             };
             const composition = new Composition(git, {
@@ -362,8 +364,13 @@ suite('Commit model calls', () => {
             const groups = [1,2,3].map(i => ({ message: 'Group ' + i, edits: [i] }));
             replies = [JSON.stringify({ drafts: groups.map((g,i) => ({ purpose: g.message, anchorEdit: i+1, dependsOn: [] })) }),
                 JSON.stringify({ commits: groups })];
-            const plan = await composition.start('working', '', false, signal, undefined, 3);
+            let expired = false;
+            const timer = setTimeout(() => { expired = true; release(); }, 5000);
+            const plan = await composition.start('working', '', false, signal, event => {
+                if (event.type === 'diff' && event.index === 0) { diffBeforeBaseline = !expired; release(); }
+            }, 3).finally(() => clearTimeout(timer));
             assert.ok(plan);
+            assert.equal(diffBeforeBaseline, true);
             assert.equal(treeReads, 4);
             assert.equal(plan.session?.requiredCount, 3);
             plan.drafts[1].locked = true;
@@ -382,14 +389,15 @@ suite('Commit model calls', () => {
             }
             assert.equal(treeReads, 0);
             await assert.rejects(composition.refine(plan, '改成2个', signal, true));
-            // A deliberate manual merge changes the count.
+            // A deliberate manual merge changes the count and only introduces one new intermediate tree.
             plan.drafts[1].locked = false;
             const revised = await composition.rebuild(plan, [
                 { message: 'AC', edits: [1,3] }, groups[1],
             ], signal);
             assert.ok(revised);
             assert.equal(revised.session?.requiredCount, 2);
-        } finally { await rm(root, { recursive: true, force: true }); }
+            assert.equal(treeReads, 1);
+        } finally { release(); await rm(root, { recursive: true, force: true }); }
     });
 
     test('Reuses verified draft boundaries on an identical split and replans when the guidance or diff changes', async function () {

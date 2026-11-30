@@ -50,7 +50,9 @@ export interface Repository {
     readonly state: RepositoryState;
 
     addRemote(name: string, url: string): Promise<void>;
+    fetch(options: { all: boolean }): Promise<void>;
     fetch(remote?: string, ref?: string): Promise<void>;
+    pull(): Promise<void>;
     diff(cached?: boolean): Promise<string>;
     getConfig(key: string): Promise<string>;
     getConfigs(): Promise<{ key: string; value: string }[]>;

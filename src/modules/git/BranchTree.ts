@@ -298,7 +298,7 @@ export class BranchTree implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
         item.tooltip = [branch.current ? t('Current branch: {0}', branch.name) : branch.name, item.description].join('\n');
         item.contextValue = branch.current ? 'pilotCurrentBranch' : 'pilotBranch';
         if (branch.fetchRemote) {
-            item.contextValue += 'Fetchable';
+            item.contextValue += branch.behind ? 'Behind' : 'Fetchable';
         }
         return item;
     }

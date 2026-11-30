@@ -86,7 +86,19 @@
         "command": "smart-commit-pilot.branches.create",
         "title": "%branches.create%",
         "category": "Smart Git Pilot",
-        "icon": "$(add)"
+        "icon": {
+          "light": "images/branches/create-light.svg",
+          "dark": "images/branches/create-dark.svg"
+        }
+      },
+      {
+        "command": "smart-commit-pilot.branches.fetchAll",
+        "title": "%branches.fetchAll%",
+        "category": "Smart Git Pilot",
+        "icon": {
+          "light": "images/branches/fetch-light.svg",
+          "dark": "images/branches/fetch-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.refresh",
@@ -111,8 +123,20 @@
         "command": "smart-commit-pilot.branches.fetch",
         "title": "%branches.fetch%",
         "category": "Smart Git Pilot",
-        "icon": "$(cloud-download)",
-        "enablement": "viewItem =~ /Fetchable$/"
+        "icon": {
+          "light": "images/branches/fetch-light.svg",
+          "dark": "images/branches/fetch-dark.svg"
+        },
+        "enablement": "viewItem =~ /(Fetchable|Behind)$/"
+      },
+      {
+        "command": "smart-commit-pilot.branches.pull",
+        "title": "%branches.pull%",
+        "category": "Smart Git Pilot",
+        "icon": {
+          "light": "images/branches/pull-light.svg",
+          "dark": "images/branches/pull-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.createFrom",
@@ -292,6 +316,11 @@
       ],
       "view/title": [
         {
+          "command": "smart-commit-pilot.branches.fetchAll",
+          "when": "view == smart-commit-pilot.branches",
+          "group": "navigation@0"
+        },
+        {
           "command": "smart-commit-pilot.branches.localActive",
           "when": "view == smart-commit-pilot.branches && smart-commit-pilot.branches.mode == local",
           "group": "navigation@1"
@@ -340,22 +369,27 @@
       "view/item/context": [
         {
           "command": "smart-commit-pilot.branches.delete",
-          "when": "view == smart-commit-pilot.branches && smart-commit-pilot.branches.mode == local && viewItem =~ /^pilotBranch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && smart-commit-pilot.branches.mode == local && viewItem =~ /^pilotBranch(Fetchable|Behind)?$/",
           "group": "2_manage@1"
         },
         {
           "command": "smart-commit-pilot.branches.switchTo",
-          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)?$/",
           "group": "navigation@1"
         },
         {
           "command": "smart-commit-pilot.branches.fetch",
-          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)?$/",
           "group": "navigation@2"
         },
         {
+          "command": "smart-commit-pilot.branches.pull",
+          "when": "view == smart-commit-pilot.branches && smart-commit-pilot.branches.mode == local && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)$/",
+          "group": "navigation@2.1"
+        },
+        {
           "command": "smart-commit-pilot.branches.createFrom",
-          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)?$/",
           "group": "navigation@3"
         },
         {
@@ -390,7 +424,7 @@
         },
         {
           "command": "smart-commit-pilot.branches.switchTo",
-          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)?$/",
           "group": "inline@1"
         },
         {
@@ -399,8 +433,13 @@
           "group": "inline@2"
         },
         {
+          "command": "smart-commit-pilot.branches.pull",
+          "when": "view == smart-commit-pilot.branches && smart-commit-pilot.branches.mode == local && viewItem =~ /^pilot(Current)?BranchBehind$/",
+          "group": "inline@2"
+        },
+        {
           "command": "smart-commit-pilot.branches.createFrom",
-          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable)?$/",
+          "when": "view == smart-commit-pilot.branches && viewItem =~ /^pilot(Current)?Branch(Fetchable|Behind)?$/",
           "group": "inline@3"
         },
         {
@@ -425,6 +464,10 @@
         },
         {
           "command": "smart-commit-pilot.branches.fetch",
+          "when": "false"
+        },
+        {
+          "command": "smart-commit-pilot.branches.pull",
           "when": "false"
         },
         {

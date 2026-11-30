@@ -15,6 +15,7 @@ export interface BranchRef {
     readonly remote: boolean;
     readonly current: boolean;
     readonly upstream: string;
+    readonly behind: boolean;
     readonly fetchRemote?: string;
     readonly upstreamSource?: string;
     readonly date: Date;
@@ -191,14 +192,14 @@ export class GitService {
         // Full refs distinguish namesakes, and Git forbids tabs and newlines in ref names.
         const output = await this.#runGit(repository.rootUri.fsPath, [
             'for-each-ref', '--sort=refname', '--sort=-HEAD',
-            '--format=%(refname)%09%(HEAD)%09%(upstream)%09%(committerdate:unix)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(objectname)%09%(if)%(worktreepath)%(then)1%(end)',
+            '--format=%(refname)%09%(HEAD)%09%(upstream)%09%(committerdate:unix)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(objectname)%09%(if)%(worktreepath)%(then)1%(end)%09%(upstream:trackshort)',
             'refs/heads', 'refs/remotes',
         ], { maxOutputBytes: 32 * 1024 * 1024 });
         const branches: BranchRef[] = [];
         const remotes = repository.state.remotes.map(r => r.name).filter(name => !name.startsWith('-'))
             .sort((a, b) => b.length - a.length);
         for (const line of output.split(/\r?\n/)) {
-            const [ref, head, upstream, timestamp, symbolicTarget, upstreamRemote, upstreamSource, tip, worktree] = line.split('\t');
+            const [ref, head, upstream, timestamp, symbolicTarget, upstreamRemote, upstreamSource, tip, worktree, tracking] = line.split('\t');
             if (ref && !symbolicTarget) {
                 const name = ref.replace(/^refs\/(heads|remotes)\//, '');
                 const remote = ref.startsWith('refs/remotes/');
@@ -206,6 +207,7 @@ export class GitService {
                     : remotes.find(r => r === upstreamRemote && upstreamSource);
                 branches.push({
                     ref, name, tip, checkedOut: worktree === '1', current: head === '*', remote, upstream, fetchRemote, upstreamSource,
+                    behind: tracking.includes('<'),
                     date: new Date(Number(timestamp) * 1000),
                 });
             }
@@ -354,6 +356,34 @@ export class GitService {
             throw new Error(vscode.l10n.t('No fetch mapping for {0} on {1}.', branch.name, remote));
         }
         await repo.fetch(remote, source);
+    }
+
+    async pullBranch(repo: Repository, ref: string): Promise<void> {
+        const branch = (await this.getBranches(repo)).find(b => b.ref === ref && !b.remote);
+        if (!branch?.fetchRemote || !branch.upstreamSource) {
+            throw new Error(vscode.l10n.t('Select a local branch with a remote upstream to pull.'));
+        }
+        if (branch.current) {
+            await repo.pull();
+            return;
+        }
+        if (branch.checkedOut) {
+            throw new Error(vscode.l10n.t('Pull {0} from the worktree where it is checked out.', branch.name));
+        }
+
+        await this.fetchBranch(repo, branch);
+        const branches = await this.getBranches(repo);
+        const local = branches.find(b => b.ref === ref);
+        const upstream = branches.find(b => b.ref === branch.upstream);
+        if (!local || !upstream || local.upstream !== branch.upstream || local.upstreamSource !== branch.upstreamSource
+            || local.fetchRemote !== branch.fetchRemote) {
+            throw new Error(vscode.l10n.t('Branch or upstream changed. Pull again.'));
+        }
+        if (local.behind) {
+            // An unforced fetch into refs/heads fast-forwards only and Git protects all checked-out worktrees.
+            await this.#runGit(repo.rootUri.fsPath, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules',
+                '.', upstream.tip + ':' + ref]);
+        }
     }
 
     async getTags(repo: Repository): Promise<RepositoryTag[]> {

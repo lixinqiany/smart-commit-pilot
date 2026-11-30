@@ -7,6 +7,11 @@ Group related changes under Unreleased during development and assign one version
 
 ## [Unreleased]
 
+### Added
+
+- Show Pull on local branches behind their upstream. Pull the current branch or fast-forward an inactive branch from its row.
+- Fetch all remotes of a repository from the Smart Git Pilot view title.
+
 ### Changed
 
 - Redraw the branch toolbar icons on a 16-pixel grid. Use blue icons in light and dark themes and underline the selected view.

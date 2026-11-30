@@ -22,7 +22,9 @@ Smart Git Pilot extends VS Code’s Source Control view and editor. Browse the h
 
 ## Explore a repository
 
-Use the icons in the **Smart Git Pilot** view to switch between branches, remotes, tags, and contributors. Select **View as Tree** to group branches with shared name prefixes. From a branch row you can switch, fetch, or create a branch. The local branch context menu also offers deletion and lets you choose whether to delete the corresponding remote branch.
+Click the cloud download icon beside **Smart Git Pilot** to fetch all remotes for a repository. Branches with incoming commits then show **Pull**.
+
+Use the icons in the **Smart Git Pilot** view to switch between branches, remotes, tags, and contributors. Select **View as Tree** to group branches with shared name prefixes. From a branch row you can switch, fetch, or create a branch. When a local branch is behind its upstream, its row shows **Pull**. You can also right-click a tracked local branch to pull before fetching. Pull updates the current branch using your pull settings and can fast-forward an inactive branch without switching. The local branch context menu also offers deletion and lets you choose whether to delete the corresponding remote branch.
 
 To find when a change landed, expand a branch or tag, then a commit, and select a file to see what changed since that commit’s first parent. If you already have the file open, place the cursor on the line and hover over its author annotation.
 

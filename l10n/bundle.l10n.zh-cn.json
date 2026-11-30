@@ -233,6 +233,7 @@
   "No newline at end of file": "文件末尾没有换行",
   "Choose a destination. Moving all changes removes the empty draft.": "选择目标草稿。若移走全部改动，原草稿会移除。",
   "Invalid JSON syntax.": "JSON 语法错误。",
+  "Starting version: {0}": "起始版本：{0}",
   "TypeScript check unavailable. {0}": "未能完成 TypeScript 检查。{0}",
   "Checking commit {0} of {1}…": "正在验证第 {0} 笔提交，共 {1} 笔…",
   "Unlock a draft to continue.": "请先解锁至少一笔草稿。",

@@ -69,6 +69,25 @@ async function checkTree(git: ComposerGit, tree: string, signal: AbortSignal): P
 }
 function key(issue: Issue) { return JSON.stringify([issue.file, issue.code, issue.message]); }
 
+function issueCounts(issues: Issue[]) {
+    const counts = new Map<string, number>();
+    for (const issue of issues) {
+        const id = key(issue);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+}
+
+function excessIssues(issues: Issue[], reference: ReadonlyMap<string, number>) {
+    const remaining = new Map(reference);
+    return issues.filter(issue => {
+        const id = key(issue), count = remaining.get(id) ?? 0;
+        if (!count) { return true; }
+        remaining.set(id, count - 1);
+        return false;
+    });
+}
+
 export class SequenceValidator {
     private readonly cache = new Map<string, TreeCheck>();
     private target?: { tree: string; ready: Promise<void> };
@@ -103,6 +122,7 @@ export class SequenceValidator {
         }
         if (!this.cache.has(plan.snapshot.base)) { report(l10n.t('Checking the starting tree…')); }
         const base = await this.result(plan.snapshot.base);
+        const baselineCounts = issueCounts(base.issues);
         const verifyDraft = async (draft: Draft, index: number): Promise<Draft> => {
             this.signal.throwIfAborted();
             const checked = reusable.get(draft.tree);
@@ -112,15 +132,11 @@ export class SequenceValidator {
             if (this.target?.tree === draft.tree) { await this.target.ready; }
             const result = await this.result(draft.tree);
             this.signal.throwIfAborted();
-            const counts = new Map<string, number>();
-            for (const issue of base.issues) { const id = key(issue); counts.set(id, (counts.get(id) ?? 0) + 1); }
-            const issues = result.issues.filter(issue => {
-                const id = key(issue), count = counts.get(id) ?? 0;
-                if (!count) { return true; }
-                counts.set(id, count - 1);
-                return false;
-            });
-            const check = { ...result, issues, existing: result.issues.length - issues.length };
+            const missingBaseline = result.checks.includes('TypeScript') ? base.skipped : undefined;
+            const comparable = missingBaseline ? result.issues.filter(issue => !issue.code.startsWith('TS')) : result.issues;
+            const issues = excessIssues(comparable, baselineCounts);
+            const check = { ...result, issues, existing: comparable.length - issues.length,
+                ...(missingBaseline ? { skipped: l10n.t('Starting version: {0}', missingBaseline) } : {}) };
             onCheck?.(index, check);
             return { ...draft, check };
         };
@@ -137,27 +153,31 @@ export class SequenceValidator {
     }
 }
 
+function intermediateIssues(plan: Plan) {
+    const final = plan.drafts.at(-1)?.check;
+    if (!final) { return []; }
+    const counts = issueCounts(final.issues);
+    return plan.drafts.slice(0, -1).flatMap((draft, index) =>
+        excessIssues(draft.check?.issues ?? [], counts)
+            .filter(issue => !final.skipped || !issue.code.startsWith('TS'))
+            .map(issue => ({ index, issue })));
+}
+
 export function dependencyOrder(plan: Plan): Group[] | undefined {
-    const final = new Set(plan.drafts.at(-1)?.check?.issues.map(key));
-    for (const [index, draft] of plan.drafts.entries()) {
-        if (draft.locked) { continue; }
-        for (const issue of draft.check?.issues ?? []) {
-            if (!issue.missing || final.has(key(issue))) { continue; }
-            const stem = issue.missing.replace(/\.[cm]?jsx?$/, '');
-            const candidates = new Set([issue.missing, ...['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json'].flatMap(ext =>
-                [stem + '.' + ext, stem + '/index.' + ext])]);
-            for (let i = index + 1; i < plan.drafts.length && !plan.drafts[i].locked; i++) {
-                if (!plan.drafts[i].files.some(file => candidates.has(file.path))) { continue; }
-                const reordered = [...plan.drafts];
-                reordered.splice(index, 0, ...reordered.splice(i, 1));
-                return reordered;
-            }
+    for (const { index, issue } of intermediateIssues(plan)) {
+        if (plan.drafts[index].locked || !issue.missing) { continue; }
+        const stem = issue.missing.replace(/\.[cm]?jsx?$/, '');
+        const candidates = new Set([issue.missing, ...['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json'].flatMap(ext =>
+            [stem + '.' + ext, stem + '/index.' + ext])]);
+        for (let i = index + 1; i < plan.drafts.length && !plan.drafts[i].locked; i++) {
+            if (!plan.drafts[i].files.some(file => candidates.has(file.path))) { continue; }
+            const reordered = [...plan.drafts];
+            reordered.splice(index, 0, ...reordered.splice(i, 1));
+            return reordered;
         }
     }
 }
 export function intermediateErrors(plan: Plan): string[] {
-    const final = new Set(plan.drafts.at(-1)?.check?.issues.map(key));
-    return plan.drafts.slice(0, -1).flatMap((draft, i) => (draft.check?.issues ?? []).filter(issue => !final.has(key(issue)))
-        .map(issue => '#' + (i + 1) + ' ' + (issue.file ?? '') + ' ' + issue.code + ' ' + issue.message));
+    return intermediateIssues(plan).map(({ index, issue }) =>
+        '#' + (index + 1) + ' ' + (issue.file ?? '') + ' ' + issue.code + ' ' + issue.message);
 }
-

@@ -9,7 +9,7 @@ import { DraftPreview, DraftProgress } from '../modules/composer/draftPreview';
 import { buildPlan, parseGroups } from '../modules/composer/plan';
 import { draftSource, mergeUnlocked, moveEdits, reorder } from '../modules/composer/curation';
 import { plannerRequest, planGroups, requestsMessageEdit } from '../modules/composer/planner';
-import { SequenceValidator } from '../modules/composer/validation';
+import { dependencyOrder, intermediateErrors, SequenceValidator } from '../modules/composer/validation';
 import { applyPlan } from '../modules/composer/apply';
 
 suite('Split commits', function () {
@@ -464,6 +464,41 @@ suite('Split commits', function () {
             assert.deepEqual(new Set(trees), new Set([snapshot.base, ...plan.drafts.map(d => d.tree)]));
             assert.deepEqual(checked.drafts.map(d => d.check?.issues.length), [1,1,0]);
         } finally { release(); }
+    });
+
+    test('Counts repeated intermediate diagnostics and requires a comparable final check for repairs', async () => {
+        await stagePair();
+        const plan = await pair();
+        const missing = { file: 'caller.ts', code: 'TS2307', message: 'Module not found', missing: filename };
+        const json = { file: 'package.json', code: 'JSON', message: 'Invalid JSON' };
+        const [first, last] = plan.drafts;
+        first.check = { checks: ['Git', 'JSON', 'TypeScript'], issues: [missing, missing], existing: 0 };
+        last.check = { checks: ['Git', 'JSON', 'TypeScript'], issues: [missing], existing: 0 };
+        assert.equal(intermediateErrors(plan).length, 1);
+        assert.equal(dependencyOrder(plan)?.[0], last);
+        last.check = { checks: ['Git', 'JSON'], issues: [], existing: 0, skipped: 'Compiler timeout' };
+        first.check.issues.push(json);
+        assert.deepEqual(intermediateErrors(plan), ['#1 package.json JSON Invalid JSON']);
+        assert.equal(dependencyOrder(plan), undefined);
+    });
+
+    test('Reports a missing TypeScript baseline without counting unknown diagnostics as new or existing', async () => {
+        await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"skipLibCheck":true,"types":[]}}');
+        await writeFile(join(root, 'app.ts'), 'const n: number = "bad";\n');
+        await git.run(['add', '.']);
+        await git.run(['commit', '-qm', 'Base']);
+        await writeFile(join(root, 'package.json'), '{broken');
+        const { snapshot, files } = await source('working');
+        const plan = await buildPlan(git, snapshot, files, [{ message: 'Manifest', edits: files.flatMap(f => f.edits.map(e => e.id)) }]);
+        const run = git.run.bind(git);
+        git.run = (args, data, index) => args[0] === 'read-tree' && args[1] === snapshot.base ?
+            Promise.reject(new Error('baseline unavailable')) : run(args, data, index);
+        const checked = await new SequenceValidator(git, new AbortController().signal).verify(plan, () => {});
+        const result = checked.drafts[0].check!;
+        assert.ok(result.checks.includes('TypeScript'));
+        assert.match(result.skipped!, /baseline unavailable/);
+        assert.deepEqual(result.issues.map(issue => issue.code), ['JSON']);
+        assert.equal(result.existing, 0);
     });
 
     test('Retries incomplete checks and starts fresh for a new capture of the same trees', async () => {

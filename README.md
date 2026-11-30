@@ -20,6 +20,8 @@ Smart Git Pilot extends VS Code’s Source Control view and editor. Browse the h
 2. Open **Source Control → Smart Git Pilot** to explore the repository. The toolbar above the commit input holds the message, split, and stash actions. Branch browsing, line blame, stashes, and manual grouping work without AI setup.
 3. To use AI, run **Smart Git Pilot: Setup Provider** from the Command Palette. Choose OpenAI or Anthropic, enter your endpoint and API key, and select a commit message model. The first AI split prompts for its own model. For a compatible endpoint, select the provider whose API it implements.
 
+After upgrading from a version without Composer, open **Extensions → Smart Git Pilot** and select **Restart Extensions** if VS Code offers it. You can then choose a split model in Composer.
+
 ## Explore a repository
 
 Click the cloud download icon beside **Smart Git Pilot** to fetch all remotes for a repository. Branches with incoming commits then show **Pull**.

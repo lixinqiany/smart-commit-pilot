@@ -34,12 +34,7 @@ export class ReviewPanel {
             light: vscode.Uri.joinPath(extensionUri, 'images', 'composer-light.svg'),
             dark: vscode.Uri.joinPath(extensionUri, 'images', 'composer-dark.svg'),
         };
-        const modelSetting = vscode.workspace.onDidChangeConfiguration(event => {
-            if (event.affectsConfiguration('smartCommitPilot.composer.model')) {
-                void this.panel.webview.postMessage({ type: 'model', model: this.composition.model });
-            }
-        });
-        this.panel.onDidDispose(() => { this.lifetime.abort(); this.generation?.controller.abort(); modelSetting.dispose(); onClose(); });
+        this.panel.onDidDispose(() => { this.lifetime.abort(); this.generation?.controller.abort(); onClose(); });
         this.panel.webview.onDidReceiveMessage(action => { void this.receive(action); });
         const web = this.panel.webview;
         const nonce = randomBytes(18).toString('base64');
@@ -50,6 +45,7 @@ export class ReviewPanel {
 <body><main id="review"></main><script type="module" nonce="${nonce}" src="${asset('review.js')}"></script></body></html>`;
     }
 
+    updateModel(): void { void this.panel.webview.postMessage({ type: 'model', model: this.composition.model }); }
     reveal(): void { this.panel.reveal(); }
     dispose(): void { this.panel.dispose(); }
 

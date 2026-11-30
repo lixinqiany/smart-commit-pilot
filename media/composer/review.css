@@ -170,3 +170,5 @@ footer button,.more,.text-button,.lock-draft { padding: 5px 10px; }
 .verification:empty { display: none; }
 
 @media(max-width: 670px) { .draft .meta:has(.lock-state, .draft-check-state:not([hidden])) { display: block; } }
+
+.draft-purposes { margin: 4px 0 0; padding-inline-start: 1.6em; max-height: 8em; overflow: auto; overflow-wrap: anywhere; }

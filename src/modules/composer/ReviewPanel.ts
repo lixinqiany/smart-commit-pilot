@@ -10,7 +10,7 @@ import { Plan } from './plan';
 const t = vscode.l10n.t;
 
 interface Action {
-    type?: string; scope?: unknown; depth?: unknown; guidance?: unknown; messages?: unknown;
+    type?: string; scope?: unknown; guidance?: unknown; messages?: unknown; targetCount?: unknown; messagesOnly?: unknown;
     from?: unknown; to?: unknown; edits?: unknown; revision?: unknown; request?: number;
 }
 
@@ -74,7 +74,7 @@ export class ReviewPanel {
             return;
         }
         void this.panel.webview.postMessage({ type: 'plan', ...this.panelContext(), revision: ++this.revision, active, warning: this.plan.warning,
-            scope: this.scopeTitle(this.plan.snapshot.scope), elapsedMs: this.generationDuration,
+            scope: this.scopeTitle(this.plan.snapshot.scope), elapsedMs: this.generationDuration, requiredCount: this.plan.session?.requiredCount,
             drafts: this.plan.drafts.map(({ message, files, edits, locked, check }) =>
                 ({ id: draftId(edits), message, files, locked, check, canSplit: edits.length > 1 })),
             labels: reviewLabels(this.plan.drafts.length) });
@@ -93,7 +93,7 @@ export class ReviewPanel {
         if (!generation || generation.controller.signal.aborted) { return; }
         if (event.type === 'status') {
             generation.status = event.text;
-            if (event.step && !generation.drafts.length && generation.steps.at(-1)?.text !== event.text) {
+            if (event.step && generation.steps.at(-1)?.text !== event.text) {
                 generation.steps.push(event);
             }
         }
@@ -109,7 +109,18 @@ export class ReviewPanel {
     }
 
     private display(plan: Plan | undefined, active = 0): void {
-        if (plan && !this.lifetime.signal.aborted) { this.plan = plan; this.show(active); }
+        if (!plan || this.lifetime.signal.aborted) { return; }
+        const before = this.plan;
+        this.plan = plan;
+        // A message edit or lock toggle keeps the exact reviewed files and checks.
+        if (before && before.snapshot === plan.snapshot && before.session === plan.session &&
+            before.warning === plan.warning && before.drafts.length === plan.drafts.length &&
+            plan.drafts.every((draft, i) => draft.files === before.drafts[i].files &&
+                draft.edits === before.drafts[i].edits && draft.check === before.drafts[i].check)) {
+            const baseRevision = this.revision;
+            void this.panel.webview.postMessage({ type: 'draftUpdates', baseRevision, revision: ++this.revision, active,
+                drafts: plan.drafts.map(({ message, locked }) => ({ message, locked })) });
+        } else { this.show(active); }
     }
 
     private async receive(action: Action | null): Promise<void> {
@@ -130,6 +141,10 @@ export class ReviewPanel {
         if (this.busy) { return; }
         this.busy = true;
         try {
+            const targetCount = action.targetCount;
+            if (targetCount !== undefined && (typeof targetCount !== 'number' || !Number.isSafeInteger(targetCount) || targetCount < 1)) {
+                throw new Error(t('Enter a positive whole number of drafts.'));
+            }
             if (action.type === 'model') {
                 await this.composition.selectModel();
                 return;
@@ -137,16 +152,15 @@ export class ReviewPanel {
             if (!this.plan) {
                 if ((action.type !== 'choose' && action.type !== 'manual') ||
                     (action.scope !== 'staged' && action.scope !== 'working') || typeof action.guidance !== 'string') { return; }
-                const depth = action.depth === 'deep' || action.depth === 'quick' ? action.depth : 'auto';
                 if (action.type === 'manual') {
-                    this.display(await this.composition.start(action.scope, action.guidance, true, signal, depth));
+                    this.display(await this.composition.start(action.scope, action.guidance, true, signal));
                 } else {
                     const controller = new AbortController();
                     const startedAt = performance.now();
                     this.generation = { controller, drafts: [], status: t('Reading selected changes…'), steps: [], scope: action.scope, startedAt };
                     this.showGeneration();
-                    const plan = await this.composition.start(action.scope, action.guidance, false, controller.signal, depth,
-                        event => this.progress(event));
+                    const plan = await this.composition.start(action.scope, action.guidance, false, controller.signal,
+                        event => this.progress(event), targetCount);
                     if (plan && !controller.signal.aborted) {
                         this.generationDuration = performance.now() - startedAt;
                         this.display(plan);
@@ -162,7 +176,7 @@ export class ReviewPanel {
             if (action.type === 'apply') { await this.commitReviewed(plan); return; }
             if (action.type === 'refine') {
                 if (typeof action.guidance === 'string') {
-                    this.display(await this.composition.refine(plan, action.guidance, signal));
+                    this.display(await this.composition.refine(plan, action.guidance, signal, action.messagesOnly === true, targetCount));
                 }
                 return;
             }

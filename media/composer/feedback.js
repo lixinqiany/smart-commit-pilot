@@ -1,4 +1,4 @@
-import { el, button } from './controls.js';
+import { el, button, countField } from './controls.js';
 import { icon } from './panel-tools.js';
 
 export function verification(check, l) {
@@ -97,8 +97,14 @@ export function generationProgress(labels, stop) {
             return;
         }
         if (current) {
+            const rejected = (current.step === 'analysis' && step === 'analysisRetry') ||
+                (current.step === 'grouping' && step === 'groupingRetry');
+            if (rejected) {
+                current.purposes?.remove();
+                current.marker.classList.add('check-warning');
+            }
             current.row.removeAttribute('aria-current');
-            current.marker.replaceChildren(icon('check'));
+            current.marker.replaceChildren(icon(rejected ? 'warning' : 'check'));
             current.detail.hidden = current.detail.textContent === current.startedWith;
             current.time.textContent = elapsedText(at - current.at);
         }
@@ -119,7 +125,7 @@ export function generationProgress(labels, stop) {
         const time = el('span', 'generation-step-elapsed');
         row.append(marker, content, time);
         (branch?.children ?? trace).append(row);
-        current = {step, at, row, marker, detail, time, startedWith: text};
+        current = {step, at, row, marker, content, detail, time, startedWith: text};
         updateTimes();
     }
     const view = {
@@ -128,10 +134,20 @@ export function generationProgress(labels, stop) {
             if (Number.isFinite(milliseconds)) startedAt = Math.min(startedAt, performance.now() - milliseconds);
             updateTimes();
         },
-        setStatus(text, step, at) {
+        setStatus(text, step, at, purpose) {
             if (cancel.disabled) return;
             if (status.textContent !== text) status.textContent = text;
-            if (step && !view.reviewing) setStep(step, text, Number.isFinite(at) ? at : elapsed());
+            if (step) {
+                setStep(step, text, Number.isFinite(at) ? at : elapsed());
+                if (purpose) {
+                    if (!current.purposes) {
+                        current.purposes = el('ol', 'draft-purposes');
+                        current.purposes.setAttribute('aria-label', labels.proposedPurposes);
+                        current.content.append(current.purposes);
+                    }
+                    current.purposes.append(el('li', '', purpose));
+                }
+            }
         },
         dispose() { window.clearInterval(timer); },
     };
@@ -140,7 +156,7 @@ export function generationProgress(labels, stop) {
     return view;
 }
 
-export function reviewActions(l, send, previous, elapsedMs) {
+export function reviewActions(l, send, previous, elapsedMs, requiredCount) {
     const root = el('footer');
     const toolbar = el('div', 'review-actions');
     const refine = button(l.refine, 'secondary with-icon', () => showForm(true));
@@ -161,11 +177,31 @@ export function reviewActions(l, send, previous, elapsedMs) {
     input.rows = 2;
     input.placeholder = l.refineExample;
     input.value = previous?.text ?? '';
+    const options = el('div', 'refine-options');
+    const kind = el('select', 'refine-kind');
+    kind.setAttribute('aria-label', l.refineScope);
+    for (const [value, text] of [['groups', l.regroup], ['messages', l.messagesOnly]]) {
+        const option = el('option', '', text);
+        option.value = value;
+        kind.append(option);
+    }
+    kind.value = previous?.kind ?? 'groups';
+    const target = countField(l, requiredCount);
+    target.input.value = previous?.count ?? '';
+    options.append(kind, target.root);
+    function syncKind() {
+        const onlyMessages = kind.value === 'messages';
+        target.root.hidden = onlyMessages;
+        target.input.disabled = onlyMessages;
+        input.placeholder = onlyMessages ? l.messagesExample : l.refineExample;
+    }
+    syncKind();
+    kind.addEventListener('change', syncKind);
     const actions = el('div', 'refinement-actions');
     const submit = el('button', 'primary', l.update);
     submit.type = 'submit';
     actions.append(button(l.back, 'compose-manual', () => showForm(false)), submit);
-    form.append(label, input, actions);
+    form.append(options, label, input, actions);
     root.append(toolbar, form);
 
     function showForm(open, focus = true) {
@@ -175,7 +211,11 @@ export function reviewActions(l, send, previous, elapsedMs) {
         if (focus) (open ? input : refine).focus();
     }
     showForm(!!previous?.open, false);
-    form.addEventListener('submit', event => { event.preventDefault(); send('refine', {guidance: input.value.trim()}); });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const messagesOnly = kind.value === 'messages';
+        send('refine', {guidance: input.value.trim(), messagesOnly, targetCount: messagesOnly ? undefined : target.value()});
+    });
     form.addEventListener('keydown', event => {
         if (event.key === 'Escape') { event.preventDefault(); showForm(false); }
         if (event.target === input && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -185,8 +225,16 @@ export function reviewActions(l, send, previous, elapsedMs) {
     });
     return {
         root,
-        get state() { return {open: !form.hidden, text: input.value}; },
+        finishRefinement() {
+            kind.value = 'groups';
+            target.input.value = '';
+            input.value = '';
+            syncKind();
+            showForm(false);
+        },
+        get state() { return {open: !form.hidden, text: input.value, kind: kind.value, count: target.input.value}; },
         update(busy, drafts) {
+            target.input.disabled = busy || kind.value === 'messages';
             const allLocked = drafts.every(d => d.locked);
             if (allLocked && !form.hidden) showForm(false, false);
             refine.title = allLocked ? l.allLocked : '';

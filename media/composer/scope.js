@@ -1,4 +1,4 @@
-import { el, button } from './controls.js';
+import { el, button, countField } from './controls.js';
 import { icon, settingsTool } from './panel-tools.js';
 
 function fileRow(file, labels) {
@@ -18,11 +18,11 @@ function fileRow(file, labels) {
 
 export function scopeView(data, send, postMessage) {
     const l = data.labels;
-    let selected = data.choices[0].scope, depth = 'auto', request = 0, busy = false, empty = false;
+    let selected = data.choices[0].scope, request = 0, busy = false, empty = false;
     const form = el('form', 'scope-picker');
     const title = el('h1', '', l.title);
     title.tabIndex = -1;
-    const settings = settingsTool(data, () => send('model'), value => { depth = value; });
+    const settings = settingsTool(data, () => send('model'));
     const heading = el('div', 'scope-heading');
     const repo = el('div', 'scope-repo');
     repo.append(el('span', '', data.product));
@@ -93,11 +93,13 @@ export function scopeView(data, send, postMessage) {
     const manual = button(l.manual, 'compose-manual', () => start('manual'));
     manual.title = l.manualHint;
     manual.setAttribute('aria-description', l.manualHint);
-    actions.append(manual, generate);
+    const target = countField(l);
+    actions.append(target.root, manual, generate);
     composer.append(label, guidance, actions);
 
     function start(type) {
-        if (!busy && !empty) send(type, {scope: selected, guidance: guidance.value.trim(), depth});
+        if (busy || empty || (type === 'choose' && !target.input.reportValidity())) return;
+        send(type, {scope: selected, guidance: guidance.value.trim(), targetCount: type === 'choose' ? target.value() : undefined});
     }
     function setBusy(value) {
         busy = value;

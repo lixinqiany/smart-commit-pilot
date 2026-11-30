@@ -1,15 +1,16 @@
 import { join } from 'node:path';
 import { l10n } from 'vscode';
+import { checkCount } from './draftCount';
 import { ChangedFile, renderFile } from './changes';
 import { ComposerGit, Snapshot, withScratch } from './git';
 import { FileSelection, previewSelections } from './selection';
 import type { PlanningSession } from './planner';
-import type { DraftCheck } from './validation';
+import type { DraftCheck, TreeCheck } from './validation';
 
 export interface Group { message: string; edits: number[]; locked?: boolean }
 export interface DraftFile extends FileSelection { path: string; patch: string }
 export interface Draft extends Group { tree: string; files: DraftFile[]; check?: DraftCheck }
-export interface Plan { snapshot: Snapshot; source: ChangedFile[]; drafts: Draft[]; session?: PlanningSession; warning?: string }
+export interface Plan { snapshot: Snapshot; source: ChangedFile[]; drafts: Draft[]; baseline?: TreeCheck; session?: PlanningSession; warning?: string }
 
 function invalidSplit() {
     return new Error(l10n.t('The model returned an incomplete or overlapping split. Generate a new plan.'));
@@ -42,11 +43,13 @@ export function groupReader(files: ChangedFile[], anchors?: ReadonlySet<number>)
     return { read, complete: () => seen.size === allowed.size };
 }
 
-export function parseGroups(raw: string, files: ChangedFile[], anchors?: ReadonlySet<number>): Group[] {
+export function parseGroups(raw: string, files: ChangedFile[], anchors?: ReadonlySet<number>, expectedCount?: number): Group[] {
     let data;
     try { data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1')); }
     catch { throw invalidSplit(); }
-    if (!Array.isArray(data?.commits) || !data.commits.length) { throw invalidSplit(); }
+    if (!Array.isArray(data?.commits)) { throw invalidSplit(); }
+    checkCount(data.commits.length, expectedCount);
+    if (!data.commits.length) { throw invalidSplit(); }
     const reader = groupReader(files, anchors);
     const groups = data.commits.map(reader.read);
     if (!reader.complete()) { throw invalidSplit(); }
@@ -73,7 +76,9 @@ export async function buildPlan(git: ComposerGit, snapshot: Snapshot, files: Cha
                     removals.push('0 ' + '0'.repeat(before.oid.length) + '\t' + before.path + '\0');
                 }
                 if (after.mode !== '000000') {
-                    const oid = file.original ? await git.text(['hash-object', '-w', '--stdin'], renderFile(file, included)) : after.oid;
+                    // The captured target already contains the exact blob once all edits to this file are present.
+                    const partial = file.original && file.edits.some(edit => !included.has(edit.id));
+                    const oid = partial ? await git.text(['hash-object', '-w', '--stdin'], renderFile(file, included)) : after.oid;
                     entries.push(after.mode + ' ' + oid + '\t' + after.path + '\0');
                 }
             }
@@ -85,7 +90,7 @@ export async function buildPlan(git: ComposerGit, snapshot: Snapshot, files: Cha
             const diff = (await git.run(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff',
                 '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', previous, tree])).toString();
             const paths = (await git.run(['diff', '--name-only', '--no-renames', '-z', previous, tree])).toString().split('\0').filter(Boolean);
-            const patches = diff.split(/^(?=diff --git )/m).filter(Boolean);
+            const patches = diff.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
             const selections = previewSelections(changed, current, included);
             if (paths.length !== patches.length || paths.some(path => !selections.has(path))) {
                 throw new Error(l10n.t('Could not build an exact diff preview.'));

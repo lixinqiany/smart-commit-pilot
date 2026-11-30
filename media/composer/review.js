@@ -96,7 +96,8 @@ function draftCheckText(draft) {
     if (draft.check?.issues.length) return l.issues + ' · ' + draft.check.issues.length;
     if (draft.check?.skipped) return l.checkIncomplete;
     if (draft.check) return l.checked;
-    if (generation) return draft.checking ? l.checking : l.pendingCheck;
+    if (generation && !draft.files) return l.preparingDiff;
+    if (generation) return draft.checking ? l.checking : l.diffReady;
     return '';
 }
 function updateDraftCheck(row, draft) {
@@ -164,7 +165,7 @@ function renderDetail(previousDetail) {
     if (!generation) {
         const lock = button(draft.locked ? l.unlock : l.lock, 'lock-draft with-icon', () => send('lock'));
         lock.prepend(icon(draft.locked ? 'lock' : 'unlock'));
-        lock.title = l.lockHint;
+        lock.title = draft.locked ? l.unlockHint : l.lockHint;
         lock.setAttribute('aria-pressed', String(!!draft.locked));
         head.append(lock, draftMenu(l));
     }
@@ -264,15 +265,19 @@ function showDrafts(index, focus, previousDetail) {
 function renderPlan(data) {
     const fromGeneration = generation?.reviewing;
     const previousActions = pending === 'refine' ? undefined : actions?.state;
-    const selectedId = fromGeneration ? plan.drafts[active]?.id : undefined;
+    const keepSelection = fromGeneration || ['refine', 'reword', 'lock'].includes(pending);
+    const selectedId = keepSelection ? plan?.drafts[active]?.id : undefined;
     const sameDraft = selectedId === undefined ? -1 : data.drafts.findIndex(draft => draft.id === selectedId);
     const previousDetail = sameDraft < 0 ? undefined : saveDetail();
+    const focused = document.activeElement;
+    const focusedFile = previousDetail && focused?.closest('details.file')?.dataset.path;
+    const focusedMessage = previousDetail && focused === detail.querySelector('.message');
     generation?.dispose();
     generation = undefined;
     scope = undefined;
     plan = data;
     busy = false;
-    actions = reviewActions(data.labels, send, fromGeneration ? undefined : previousActions, data.elapsedMs);
+    actions = reviewActions(data.labels, send, fromGeneration ? undefined : previousActions, data.elapsedMs, data.requiredCount);
     if (fromGeneration) {
         root.querySelector('footer').replaceWith(actions.root);
         reviewSettings.hidden = false;
@@ -280,11 +285,41 @@ function renderPlan(data) {
         renderLayout(data, actions.root);
     }
     if (data.warning) { alert.textContent = data.warning; alert.hidden = false; }
-    showDrafts(sameDraft < 0 ? data.active : sameDraft, true, previousDetail);
+    showDrafts(sameDraft < 0 ? data.active : sameDraft, !focusedFile && !focusedMessage, previousDetail);
+    if (focusedFile) {
+        [...detail.querySelectorAll('details.file')].find(file => file.dataset.path === focusedFile)
+            ?.querySelector('summary')?.focus({preventScroll: true});
+    } else if (focusedMessage) { detail.querySelector('.message')?.focus({preventScroll: true}); }
+}
+function updateReviewedDrafts(data) {
+    if (plan?.revision !== data.baseRevision || plan.drafts.length !== data.drafts.length) {
+        vscode.postMessage({type: 'ready'});
+        return;
+    }
+    const lockChanged = data.drafts.some((draft, i) => !!draft.locked !== !!plan.drafts[i].locked);
+    busy = false;
+    plan.revision = data.revision;
+    for (const [i, draft] of plan.drafts.entries()) {
+        Object.assign(draft, data.drafts[i]);
+        nav.children[i].querySelector('.subject').textContent = subject(draft);
+    }
+    if (lockChanged) {
+        showDrafts(data.active, false, saveDetail());
+        detail.querySelector('.lock-draft')?.focus({preventScroll: true});
+    } else {
+        const input = detail.querySelector('.message');
+        input.value = plan.drafts[active].message;
+        input.rows = Math.min(9, Math.max(3, input.value.split('\n').length));
+        updateControls();
+        if (pending === 'refine') actions.finishRefinement();
+    }
 }
 function showWaiting(labels) {
-    generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
-    generation.setStatus(labels.readingChanges, 'changes', 0);
+    if (!generation) {
+        generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
+        generation.setStatus(labels.readingChanges, 'changes', 0);
+    }
+    generation.reviewing = false;
     const panel = el('section', 'generation-waiting');
     const card = el('div', 'generation-waiting-card');
     card.append(el('h1', '', labels.progressTitle), generation.trace, generation.root);
@@ -310,13 +345,14 @@ function startGeneration(data) {
     busy = true;
     if (!generation) showWaiting(data.labels);
     generation.syncElapsed(data.elapsedMs);
-    for (const status of data.steps ?? []) generation.setStatus(status.text, status.step, status.at - data.startedAt);
+    for (const status of data.steps ?? []) generation.setStatus(status.text, status.step, status.at - data.startedAt, status.purpose);
     generation.setStatus(data.status);
     showGeneratingReview();
 }
 function updateGeneration(event) {
+    if (generation.cancel.disabled) return;
     if (event.type === 'status') {
-        generation.setStatus(event.text, event.step, plan ? event.at - plan.startedAt : undefined);
+        generation.setStatus(event.text, event.step, plan ? event.at - plan.startedAt : undefined, event.purpose);
     } else if (event.type === 'append') {
         const index = plan.drafts.length;
         plan.drafts.push(event.draft);
@@ -332,6 +368,7 @@ function updateGeneration(event) {
     } else if (event.type === 'diff') {
         const draft = plan.drafts[event.index];
         draft.files = event.files;
+        updateDraftCheck(nav.children[event.index], draft);
         nav.children[event.index].querySelector('.draft-file-count').textContent = plan.labels.files + ' · ' + fileCount(draft);
         if (event.index === active) renderDetail(saveDetail());
     } else if (event.type === 'check') {
@@ -341,6 +378,11 @@ function updateGeneration(event) {
         updateDraftCheck(nav.children[event.index], draft);
         if (event.index === active) detail.querySelector('.verification').replaceWith(draftVerification(draft));
     } else if (event.type === 'replace') {
+        if (!event.drafts.length) {
+            plan.drafts = [];
+            if (generation.reviewing) showWaiting(plan.labels);
+            return;
+        }
         if (!generation.reviewing) {
             plan.drafts = event.drafts;
             showGeneratingReview();
@@ -386,6 +428,7 @@ window.addEventListener('message', ({data}) => {
         detail.querySelector('.message').value = rewordPreview;
     }
     if (data.type === 'plan') renderPlan(data);
+    if (data.type === 'draftUpdates') updateReviewedDrafts(data);
     if (data.type === 'error') { alert.textContent = data.text; alert.hidden = false; }
     if (data.type === 'idle') {
         if (pending === 'reword') {

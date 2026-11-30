@@ -87,7 +87,8 @@ export class OpenAIAdaptor extends BaseAdaptor<ResponseCreateParamsNonStreaming,
             if (event.type === 'response.output_text.delta') { onText(event.delta); }
             if (event.type === 'response.completed') { return event.response; }
             if (event.type === 'response.failed' || event.type === 'response.incomplete') {
-                throw new ModelResponseError(event.response.error?.message || l10n.t('The model response was interrupted.'), readUsage(event.response.usage));
+                throw new ModelResponseError(event.response.error?.message || l10n.t('The model response was interrupted.'), readUsage(event.response.usage),
+                    event.type === 'response.incomplete' && event.response.incomplete_details?.reason === 'max_output_tokens');
             }
             if (event.type === 'error') { throw new Error(event.message); }
         }

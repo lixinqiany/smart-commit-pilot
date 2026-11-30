@@ -4,6 +4,7 @@ import type { DraftProgress } from '../modules/composer/draftPreview';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Composition } from '../modules/composer/Composition';
 import { ComposerGit } from '../modules/composer/git';
 import { applyPlan } from '../modules/composer/apply';
@@ -193,6 +194,45 @@ suite('Commit model calls', () => {
         assert.deepEqual(usages[1].tokens, { uncachedInput: null, cacheWrite: null, cacheRead: null, output: null });
         assert.equal(summaries[1].totalTokens, null);
         assert.equal(summaries[1].callsWithoutTotal, 1);
+    });
+
+    test('Waits for delayed SCM echoes before finishing or rolling back and preserves an undo', async function () {
+        this.timeout(10000);
+        const provider = Venders.OpenAI;
+        const first = 'fix:', second = ' describe change\n\nDetails', tail = ' here.';
+        for (const outcome of ['finish', 'interrupt', 'undo'] as const) {
+            let stream!: ReturnType<typeof modelStream>, disconnect!: () => void;
+            streamReply = res => {
+                stream = modelStream(res, provider, 'model', { input_tokens: 4, output_tokens: 2 });
+                disconnect = () => res.end();
+                stream.write(first);
+            };
+            let firstWrite!: () => void, secondWrite!: () => void;
+            const firstVisible = new Promise<void>(resolve => { firstWrite = resolve; });
+            const secondVisible = new Promise<void>(resolve => { secondWrite = resolve; });
+            const { generator, repo, log } = commitGenerator('model', provider, text => {
+                if (text === first) { firstWrite(); }
+                if (text === first + second) { secondWrite(); }
+            });
+            repo.inputBox.value = 'original draft';
+            const run = generator.run();
+            await firstVisible;
+            await delay(75);
+            stream.write(second);
+            await secondVisible;
+            repo.inputBox.value = first; // Workbench echoes a write older than the latest preview.
+            if (outcome === 'interrupt') { disconnect(); }
+            else { stream.write(tail); stream.finish(); }
+            if (outcome !== 'undo') {
+                await delay(75);
+                repo.inputBox.value = (first + second).replace(/\n/g, '\r\n');
+            }
+            await run;
+            const summary = JSON.parse(log.at(-1)!);
+            assert.equal(summary.status, { finish: 'completed', interrupt: 'failed', undo: 'cancelled' }[outcome]);
+            assert.equal(repo.inputBox.value, { finish: first + second + tail, interrupt: 'original draft', undo: first }[outcome]);
+            if (outcome === 'undo') { assert.equal(summary.reason, 'commit_message_input_conflict'); }
+        }
     });
 
     test('Includes provider-reported usage when a stream ends with an incomplete response', async () => {

@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import * as vscode from 'vscode';
 import { GitService } from './GitService';
 import type { Repository } from './typings/git';
@@ -8,6 +9,51 @@ import { TaskLog } from '../configuration/TaskLog';
 import { messageRequest } from './messageRequest';
 
 const t = vscode.l10n.t;
+
+// The SCM setter updates the extension host immediately. The workbench echoes
+// writes back asynchronously, so the getter can briefly show an older preview.
+function commitInput(repository: Repository, setValue: (value: string) => void) {
+    const original = repository.inputBox.value;
+    const normalized = (value: string) => value.replace(/\r\n?/g, '\n');
+    const previous = new Set<string>();
+    let expected = normalized(original);
+    let echoDeadline: number | undefined;
+    function state() {
+        const value = normalized(repository.inputBox.value);
+        if (value === expected) {
+            echoDeadline = undefined;
+            return 'current';
+        }
+        if (!previous.has(value)) { return 'edited'; }
+        // Undo can also select an older preview. Preserve it if the latest
+        // write does not reappear within a second.
+        const now = performance.now();
+        echoDeadline ??= now + 1000;
+        return now < echoDeadline ? 'pending' : 'conflict';
+    }
+    function write(value: string) {
+        const observed = state();
+        if (observed === 'current') {
+            const next = normalized(value);
+            if (next !== expected) {
+                setValue(value);
+                previous.add(expected);
+                expected = next;
+            }
+        }
+        return observed;
+    }
+    return {
+        original, write,
+        async finish(value: string, signal?: AbortSignal) {
+            while (!signal?.aborted) {
+                const observed = write(value);
+                if (observed !== 'pending') { return observed; }
+                await delay(20);
+            }
+        },
+    };
+}
 
 export class CommitGenerator {
     private readonly pending = new Map<string, Promise<void>>();
@@ -32,7 +78,7 @@ export class CommitGenerator {
     }
 
     private async generate(repository: Repository, task: TaskLog): Promise<void> {
-        const original = repository.inputBox.value;
+        const input = commitInput(repository, value => this.gitService.setCommitMessage(value, repository));
 
         if (!this.gitService.hasStagedChanges(repository)) {
             task.stop('skipped', 'no_staged_changes');
@@ -58,13 +104,13 @@ export class CommitGenerator {
         }, async (_progress, token) => {
             const abort = new AbortController();
             const subscription = token.onCancellationRequested(() => abort.abort());
-            let lastWritten = original;
-            let edited = false;
-            const write = (text: string) => {
-                if (repository.inputBox.value !== lastWritten) { edited = true; abort.abort(); }
-                if (abort.signal.aborted || text === lastWritten) { return; }
-                this.gitService.setCommitMessage(text, repository);
-                lastWritten = text;
+            let conflict: string | undefined;
+            let completed = false;
+            const stopForConflict = (state: ReturnType<typeof input.write>) => {
+                if (state === 'edited' || state === 'conflict') {
+                    conflict = state === 'edited' ? 'commit_message_edited' : 'commit_message_input_conflict';
+                    abort.abort();
+                }
             };
             try {
                 if (token.isCancellationRequested) { abort.abort(); return; }
@@ -74,19 +120,27 @@ export class CommitGenerator {
                 const adaptor = AdaptorFactory.create(venderInfo.provider as Venders, venderInfo.baseUrl, venderInfo.apiKey);
                 const request = messageRequest(model, diff, this.configurator.getPrompt());
                 let preview = '';
+                let nextPreviewAt = 0;
                 const response = await task.modelCall({ provider: venderInfo.provider, model, step: 'write_message', attempt: 1 },
-                    abort.signal, () => adaptor.createMessage(request, abort.signal, delta => { preview += delta; write(preview); }));
+                    abort.signal, () => adaptor.createMessage(request, abort.signal, delta => {
+                        preview += delta;
+                        const now = performance.now();
+                        if (abort.signal.aborted || now < nextPreviewAt) { return; }
+                        nextPreviewAt = now + 50;
+                        stopForConflict(input.write(preview));
+                    }));
                 const message = response.content.map(part => part.text).join('\n');
                 if (!message.trim()) { throw new Error(t('The model returned an empty commit message.')); }
-                write(message);
-                if (!abort.signal.aborted) { task.progress('write_commit_message', { characters: message.length }); }
+                const state = await input.finish(message, abort.signal);
+                if (state) { stopForConflict(state); }
+                if (abort.signal.aborted) { return; }
+                completed = true;
+                task.progress('write_commit_message', { characters: message.length });
             } catch (error) {
-                if (repository.inputBox.value === lastWritten && lastWritten !== original) {
-                    this.gitService.setCommitMessage(original, repository);
-                }
                 if (!abort.signal.aborted) { throw error; }
             } finally {
-                if (abort.signal.aborted) { task.stop('cancelled', edited ? 'commit_message_edited' : undefined); }
+                if (!completed && !conflict) { await input.finish(input.original); }
+                if (abort.signal.aborted) { task.stop('cancelled', conflict); }
                 subscription.dispose();
             }
         });

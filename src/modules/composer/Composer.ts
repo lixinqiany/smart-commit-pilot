@@ -13,15 +13,18 @@ const t = vscode.l10n.t;
 export class Composer {
     private readonly panels = new Map<string, ReviewPanel>();
     private readonly compositions = new Map<string, Composition>();
+    private readonly modelChanged: vscode.Disposable;
     private readonly repositoryClosed: vscode.Disposable;
 
     constructor(private readonly extension: vscode.Extension<unknown>, private readonly service: GitService,
         private readonly config: Configurator) {
+        this.modelChanged = config.onDidChangeComposerModel(() => this.panels.forEach(panel => panel.updateModel()));
         this.repositoryClosed = service.api.onDidCloseRepository(repo => this.compositions.delete(repo.rootUri.fsPath));
     }
 
     dispose(): void {
         this.repositoryClosed.dispose();
+        this.modelChanged.dispose();
         for (const panel of this.panels.values()) { panel.dispose(); }
         this.compositions.clear();
     }

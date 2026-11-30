@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { DEFAULT_BASE_URLS, DEFAULT_COMMIT_PROMPT, Venders } from './configuration.constants';
+import { composerModel, saveComposerModel } from './composerModel';
 import { AdaptorFactory } from '../adaptor/AdaptorFactory';
 import { PromptFileSystemProvider } from './PromptFileSystemProvider';
 
@@ -10,9 +11,14 @@ type ModelSetting = 'model' | 'composer.model';
 
 export class Configurator {
 	private readonly output: vscode.OutputChannel;
+	private readonly composerModelChanged = new vscode.EventEmitter<void>();
+	readonly onDidChangeComposerModel = this.composerModelChanged.event;
 
 	constructor(private readonly context: vscode.ExtensionContext) {
 		this.output = vscode.window.createOutputChannel('Smart Git Pilot');
+		context.subscriptions.push(this.output, this.composerModelChanged, vscode.workspace.onDidChangeConfiguration(event => {
+			if (event.affectsConfiguration('smartCommitPilot.composer.model')) { this.composerModelChanged.fire(); }
+		}));
 	}
 
 	log(message: string): void {
@@ -67,7 +73,7 @@ export class Configurator {
 
 	getModel(setting: ModelSetting = 'model'): string {
 		const config = vscode.workspace.getConfiguration('smartCommitPilot');
-		return config.get<string>(setting, '').trim();
+		return setting === 'composer.model' ? composerModel(this.context, config) : config.get<string>(setting, '').trim();
 	}
 
 	isLineBlameEnabled(): boolean {
@@ -120,9 +126,14 @@ export class Configurator {
 		}
 
 		const config = vscode.workspace.getConfiguration('smartCommitPilot');
-		const target = config.inspect<string>(setting)?.workspaceValue === undefined
-			? vscode.ConfigurationTarget.Global : vscode.ConfigurationTarget.Workspace;
-		await config.update(setting, model, target);
+		if (setting === 'composer.model') {
+			await saveComposerModel(this.context, config, model);
+			this.composerModelChanged.fire();
+		} else {
+			const target = config.inspect<string>(setting)?.workspaceValue === undefined
+				? vscode.ConfigurationTarget.Global : vscode.ConfigurationTarget.Workspace;
+			await config.update(setting, model, target);
+		}
 		return model;
 	}
 

@@ -1,6 +1,7 @@
 // The module 'vscode' contains the VS Code extensibility API
 // Import the module and reference it with the alias vscode in your code below
 import * as vscode from 'vscode';
+import { restoreComposerModel } from './modules/configuration/composerModel';
 import { Configurator } from './modules/configuration/Configurator';
 import { PromptFileSystemProvider } from './modules/configuration/PromptFileSystemProvider';
 import { AdaptorFactory } from './modules/adaptor/AdaptorFactory';
@@ -15,7 +16,7 @@ import { BlameRunner, COPY_BLAME_HASH_COMMAND } from './modules/git/BlameRunner'
 
 // This method is called when your extension is activated
 // Your extension is activated the very first time the command is executed
-export function activate(context: vscode.ExtensionContext) {
+export async function activate(context: vscode.ExtensionContext) {
 
 	// Use the console to output diagnostic information (console.log) and errors (console.error)
 	// This line of code will only be executed once when your extension is activated
@@ -25,6 +26,8 @@ export function activate(context: vscode.ExtensionContext) {
     AdaptorFactory.register(Venders.Anthropic, AnthropicAdaptor);
 
 	const configurator = new Configurator(context);
+	try { await restoreComposerModel(context, vscode.workspace.getConfiguration('smartCommitPilot')); }
+	catch (error) { configurator.log(String(error)); }
 	const gitService = new GitService();
 	const commitGenerator = new CommitGenerator(gitService, configurator);
 	const composer = new Composer(context.extension, gitService, configurator);

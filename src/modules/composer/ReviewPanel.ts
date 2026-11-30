@@ -10,7 +10,7 @@ import { Plan } from './plan';
 const t = vscode.l10n.t;
 
 interface Action {
-    type?: string; scope?: unknown; depth?: unknown; guidance?: unknown; messages?: unknown;
+    type?: string; scope?: unknown; guidance?: unknown; messages?: unknown;
     from?: unknown; to?: unknown; edits?: unknown; revision?: unknown; request?: number;
 }
 
@@ -137,15 +137,14 @@ export class ReviewPanel {
             if (!this.plan) {
                 if ((action.type !== 'choose' && action.type !== 'manual') ||
                     (action.scope !== 'staged' && action.scope !== 'working') || typeof action.guidance !== 'string') { return; }
-                const depth = action.depth === 'deep' || action.depth === 'quick' ? action.depth : 'auto';
                 if (action.type === 'manual') {
-                    this.display(await this.composition.start(action.scope, action.guidance, true, signal, depth));
+                    this.display(await this.composition.start(action.scope, action.guidance, true, signal));
                 } else {
                     const controller = new AbortController();
                     const startedAt = performance.now();
                     this.generation = { controller, drafts: [], status: t('Reading selected changes…'), steps: [], scope: action.scope, startedAt };
                     this.showGeneration();
-                    const plan = await this.composition.start(action.scope, action.guidance, false, controller.signal, depth,
+                    const plan = await this.composition.start(action.scope, action.guidance, false, controller.signal,
                         event => this.progress(event));
                     if (plan && !controller.signal.aborted) {
                         this.generationDuration = performance.now() - startedAt;

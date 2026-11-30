@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { l10n } from 'vscode';
+import { checkCount } from './draftCount';
 import { ChangedFile, renderFile } from './changes';
 import { ComposerGit, Snapshot, withScratch } from './git';
 import { FileSelection, previewSelections } from './selection';
@@ -42,11 +43,13 @@ export function groupReader(files: ChangedFile[], anchors?: ReadonlySet<number>)
     return { read, complete: () => seen.size === allowed.size };
 }
 
-export function parseGroups(raw: string, files: ChangedFile[], anchors?: ReadonlySet<number>): Group[] {
+export function parseGroups(raw: string, files: ChangedFile[], anchors?: ReadonlySet<number>, expectedCount?: number): Group[] {
     let data;
     try { data = JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1')); }
     catch { throw invalidSplit(); }
-    if (!Array.isArray(data?.commits) || !data.commits.length) { throw invalidSplit(); }
+    if (!Array.isArray(data?.commits)) { throw invalidSplit(); }
+    checkCount(data.commits.length, expectedCount);
+    if (!data.commits.length) { throw invalidSplit(); }
     const reader = groupReader(files, anchors);
     const groups = data.commits.map(reader.read);
     if (!reader.complete()) { throw invalidSplit(); }

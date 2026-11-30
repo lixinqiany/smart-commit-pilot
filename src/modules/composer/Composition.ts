@@ -10,7 +10,7 @@ import { DraftPreview, DraftProgress, Report } from './draftPreview';
 import { assertUnlockedRange, draftSource } from './curation';
 import { ComposerGit, Scope, withScratch } from './git';
 import { buildPlan, Group, Plan } from './plan';
-import { Ask, chooseDepth, Depth, PlannerContext, planGroups, PlanningSession } from './planner';
+import { Ask, PlannerContext, planGroups, PlanningSession } from './planner';
 import { CheckProgress, dependencyOrder, intermediateErrors, SequenceValidator } from './validation';
 
 const t = vscode.l10n.t;
@@ -34,6 +34,7 @@ async function withProgress<T>(signal: AbortSignal, run: (signal: AbortSignal, r
             } catch (err) { if (!abort.signal.aborted) { throw err; } }
             finally {
                 if (abort.signal.aborted) { task?.stop('cancelled'); }
+                abort.abort(); // Stop any sibling work if planning or validation failed first.
                 subscription.dispose();
                 signal.removeEventListener('abort', cancel);
             }
@@ -66,7 +67,7 @@ export class Composition {
         return files;
     }
 
-    async start(scope: Scope, guidance: string, manual: boolean, signal: AbortSignal, depth: Depth = 'auto',
+    async start(scope: Scope, guidance: string, manual: boolean, signal: AbortSignal,
         onProgress?: (event: DraftProgress) => void) {
         return this.runTask(manual ? 'group_manually' : 'generate_commit_drafts', scope, signal, async (signal, notification, task) => {
             const publish = (event: DraftProgress) => { if (!signal.aborted) { onProgress?.(event); } };
@@ -91,13 +92,15 @@ export class Composition {
             const { model, ask } = connection;
             const ctx = { model, convention: this.config.getPrompt(), files, guidance };
             const preview = onProgress ? new DraftPreview(files, publish) : undefined;
-            const deep = chooseDepth(files, depth);
             const key = JSON.stringify([snapshot.base, snapshot.target, scope, connection.provider, connection.baseUrl, model, ctx.convention, guidance]);
-            const analysis = deep && this.lastAnalysis?.key === key ? this.lastAnalysis.analysis : undefined;
-            task.progress('plan_drafts', { mode: deep ? 'deep' : 'quick', reusedAnalysis: !!analysis, files: files.length });
+            const analysis = this.lastAnalysis?.key === key ? this.lastAnalysis.analysis : undefined;
+            task.progress('plan_drafts', { mode: 'deep', reusedAnalysis: !!analysis, files: files.length });
             // Retry a failed or interrupted attempt with a fresh analysis next time.
-            if (deep) { this.lastAnalysis = undefined; }
-            const result = await planGroups(ctx, { deep, analysis, instructions: [] }, ask, report, { preview });
+            this.lastAnalysis = undefined;
+            const [result] = await Promise.all([
+                planGroups(ctx, { analysis, instructions: [] }, ask, report, { preview }),
+                validator.prepareBase(snapshot.base),
+            ]);
             signal.throwIfAborted();
             const total = result.groups.length;
             const reportDiffs = (ready: number) => report(t('Preparing draft diffs ({0}/{1})…', ready, total));
@@ -129,7 +132,7 @@ export class Composition {
             if (!connection) { return; }
             const { model, ask } = connection;
             const ctx = { model, convention: this.config.getPrompt(), files: plan.source, guidance, previous: plan.drafts };
-            const session = plan.session ?? { deep: chooseDepth(plan.source, 'auto'), instructions: [] };
+            const session = plan.session ?? { instructions: [] };
             const result = await planGroups(ctx, session, ask, report, { mode: 'refine', feedback: intermediateErrors(plan) });
             const revised = await buildPlan(this.git, plan.snapshot, plan.source, result.groups);
             return this.review(revised, result.session, ctx, ask, new SequenceValidator(this.git, signal), report);
@@ -156,7 +159,7 @@ export class Composition {
             reviewed = candidate;
             errors = remaining;
         }
-        if (errors.length && session.deep) {
+        if (errors.length) {
             try {
                 const repaired = await planGroups({ ...ctx, previous: reviewed.drafts, guidance: '' }, session, ask, report, { mode: 'repair', feedback: errors });
                 const candidate = await verify(repaired.groups);
@@ -179,7 +182,7 @@ export class Composition {
             if (!connection) { return; }
             const { model, ask } = connection;
             const ctx = { model, convention: this.config.getPrompt(), files, guidance, previous: [draft], split: true };
-            const result = await planGroups(ctx, { deep: chooseDepth(files, 'auto'), instructions: [] }, ask, report);
+            const result = await planGroups(ctx, { instructions: [] }, ask, report);
             if (result.groups.length < 2) { throw new Error(t('AI kept these changes together. Describe what to separate and try again.')); }
             const groups = [...plan.drafts.slice(0, index), ...result.groups, ...plan.drafts.slice(index + 1)];
             const updated = await buildPlan(this.git, plan.snapshot, plan.source, groups);

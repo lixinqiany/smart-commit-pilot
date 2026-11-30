@@ -263,10 +263,10 @@ suite('Commit model calls', () => {
             assert.equal(await composition.refine(manual, '', signal), undefined);
             assert.equal(requests.length, 0);
             assert.equal(composition.model, '');
-            replies = [groups(['docs', 1])];
+            replies = [JSON.stringify({ drafts: [{ purpose: 'docs', anchorEdit: 1, dependsOn: [] }] }), groups(['docs', 1])];
             bufferedGateway = true;
             const fallback: DraftProgress[] = [];
-            const quick = await composition.start('working', '', false, signal, 'quick', event => fallback.push(event));
+            const single = await composition.start('working', '', false, signal, event => fallback.push(event));
             assert.deepEqual(fallback.find(event => event.type === 'replace'), {
                 type: 'replace', drafts: [{ id: '1', message: 'docs', paths: ['z.md'] }],
             });
@@ -275,24 +275,24 @@ suite('Commit model calls', () => {
                 vscode.l10n.t('Sending the grouping request and waiting for a response…'),
                 vscode.l10n.t('This response arrives all at once. Waiting for the complete result…'),
             ]);
-            assert.equal(requests.length, 1);
-            assert.equal(quick?.session?.deep, false);
+            assert.equal(requests.length, 2);
+            assert.equal(single?.session?.analysis?.length, 1);
             assert.equal(requests[0].body.model, splitModel);
-            assert.equal(JSON.stringify(requests[0].body).includes('prompt_cache_breakpoint'), false);
+            assert.equal(JSON.stringify(requests[0].body).includes('prompt_cache_breakpoint'), true);
 
             bufferedGateway = false;
             await writeFile(join(root, 'caller.ts'), "export { shared } from './shared';");
             await writeFile(join(root, 'shared.ts'), 'export const shared = 1;');
             requests.length = 0;
             replies = [JSON.stringify({ drafts: [
-                { purpose: 'Use helper', anchorEdit: 1, paths: ['caller.ts'], dependsOn: ['Extract helper'] },
+                { purpose: 'Use helper', anchorEdit: 1, paths: ['caller.ts'], dependsOn: [2] },
                 { purpose: 'Extract helper', anchorEdit: 2, paths: ['shared.ts'], dependsOn: [] },
                 { purpose: 'Document setup', anchorEdit: 3, paths: ['z.md'], dependsOn: [] },
             ] }),
-                groups(['caller', 1], ['helper', 2], ['docs', 3]), JSON.stringify({ order: [1, 2, 3] })];
+                groups(['caller', 1], ['helper', 2], ['docs', 3])];
             const deep = await composition.start('working', 'Keep docs separate', false, signal);
             assert.ok(deep);
-            assert.equal(requests.length, 3);
+            assert.equal(requests.length, 2);
             assert.deepEqual(deep.drafts.map(d => d.message), ['helper', 'caller', 'docs']);
             for (const d of deep.drafts) {
                 assert.ok(d.check);
@@ -301,7 +301,7 @@ suite('Commit model calls', () => {
                 assert.equal(d.check.existing, 1);
             }
             const prefix = (req: typeof requests[number]) => (req.body.input as unknown[])[0];
-            assert.deepEqual(requests.map(prefix), Array(3).fill(prefix(requests[0])));
+            assert.deepEqual(requests.map(prefix), Array(2).fill(prefix(requests[0])));
             deep.drafts[1].locked = true;
             deep.drafts[1].message = 'My reviewed message';
             await writeFile(join(root, 'later.md'), 'Outside the snapshot');
@@ -309,8 +309,8 @@ suite('Commit model calls', () => {
             replies = [groups(['steal', 1], ['helper', 2], ['docs', 3]), groups(['extract', 2], ['new docs title', 3])];
             const revised = await composition.refine(deep, 'Improve the other messages', signal);
             assert.ok(revised);
-            assert.equal(requests.length, 5);
-            assert.deepEqual(requests.map(prefix), Array(5).fill(prefix(requests[0])));
+            assert.equal(requests.length, 4);
+            assert.deepEqual(requests.map(prefix), Array(4).fill(prefix(requests[0])));
             assert.deepEqual(revised.drafts[1], deep.drafts[1]);
             assert.equal(revised.drafts[2].message, 'new docs title');
             const deltas: string[] = [];
@@ -325,12 +325,12 @@ suite('Commit model calls', () => {
             assert.equal(new Set(summaries.map(event => event.taskId)).size, 6);
             assert.deepEqual(summaries.map(event => [event.operation, event.status, event.modelCalls, event.totalTokens]), [
                 ['group_manually', 'completed', 0, 0], ['refine_commit_drafts', 'skipped', 0, 0],
-                ['generate_commit_drafts', 'completed', 1, 2745], ['generate_commit_drafts', 'completed', 3, 8235],
+                ['generate_commit_drafts', 'completed', 2, 5490], ['generate_commit_drafts', 'completed', 2, 5490],
                 ['refine_commit_drafts', 'completed', 2, 5490], ['rewrite_commit_draft_message', 'completed', 1, 2745],
             ]);
             assert.deepEqual(events.filter(event => event.event === 'model.usage' && event.taskId === summaries[3].taskId)
-                .map(event => [event.call, event.step, event.attempt]), [[1, 'analyze_changes', 1], [2, 'group_drafts', 1], [3, 'order_drafts', 1]]);
-            assert.deepEqual(summaries[3].tokens, { uncachedInput: 8184, cacheWrite: 0, cacheRead: 0, output: 51 });
+                .map(event => [event.call, event.step, event.attempt]), [[1, 'analyze_changes', 1], [2, 'group_drafts', 1]]);
+            assert.deepEqual(summaries[3].tokens, { uncachedInput: 5456, cacheWrite: 0, cacheRead: 0, output: 34 });
             assert.deepEqual(events.filter(event => event.event === 'model.usage' && event.taskId === summaries[4].taskId)
                 .map(event => [event.call, event.step, event.attempt]), [[1, 'refine_drafts', 1], [2, 'refine_drafts', 2]]);
             await assert.rejects(applyPlan(git, revised, false));
@@ -354,7 +354,6 @@ suite('Commit model calls', () => {
             const analysis = (groups: number[][]) => JSON.stringify({ drafts: groups.map(([id]) =>
                 ({ purpose: 'Feature ' + id, paths: [], dependsOn: [], anchorEdit: id })) });
             const drafts = (groups: number[][]) => JSON.stringify({ commits: groups.map(edits => ({ message: 'Feature ' + edits[0], edits })) });
-            const order = (groups: number[][]) => JSON.stringify({ order: groups.map((_, i) => i + 1) });
             async function run(guidance: string, answers: string[]) {
                 requests.length = 0;
                 replies = [...answers];
@@ -363,12 +362,12 @@ suite('Commit model calls', () => {
                 assert.ok(plan);
                 return plan.drafts.map(draft => draft.edits);
             }
-            assert.deepEqual(await run('', [analysis(five), drafts(five), order(five)]), five);
-            assert.deepEqual(await run('', [drafts(two), drafts(five), order(five)]), five);
-            assert.deepEqual(await run('Make two commits', [analysis(two), drafts(two), order(two)]), two);
+            assert.deepEqual(await run('', [analysis(five), drafts(five)]), five);
+            assert.deepEqual(await run('', [drafts(two), drafts(five)]), five);
+            assert.deepEqual(await run('Make two commits', [analysis(two), drafts(two)]), two);
             await writeFile(join(root, 'f'), 'additional change');
             const updated = [[1, 2], [3, 4, 5, 6]];
-            assert.deepEqual(await run('Make two commits', [analysis(updated), drafts(updated), order(updated)]), updated);
+            assert.deepEqual(await run('Make two commits', [analysis(updated), drafts(updated)]), updated);
         } finally { await rm(root, { recursive: true, force: true }); }
     });
 
@@ -418,6 +417,13 @@ suite('Commit model calls', () => {
             let waitForConnection = true;
             streamReply = res => {
                 const stream = modelStream(res, provider, 'model', { input_tokens: 100, output_tokens: 20 }, waitForConnection);
+                if (JSON.stringify(requests.at(-1)?.body).includes('Choose one distinct representative')) {
+                    stream.write(JSON.stringify({ drafts: [
+                        { purpose: 'Fix', anchorEdit: 1, dependsOn: [] }, { purpose: 'Docs', anchorEdit: 2, dependsOn: [] },
+                    ] }));
+                    stream.finish();
+                    return;
+                }
                 interrupt = () => res.end();
                 releaseFirst = () => {
                     stream.write(first.slice(0, 23));
@@ -438,7 +444,7 @@ suite('Commit model calls', () => {
                 const events: DraftProgress[] = [];
                 const t = vscode.l10n.t;
                 requests.length = 0;
-                const result = await composition.start('working', 'two commits', false, new AbortController().signal, 'quick', event => {
+                const result = await composition.start('working', 'two commits', false, new AbortController().signal, event => {
                     events.push(event);
                     if (event.type === 'status' && event.text === t('Waiting for draft text…')) { releaseFirst(); }
                     if (event.type === 'append' && event.draft.paths.includes('a')) { finish(); }
@@ -451,6 +457,12 @@ suite('Commit model calls', () => {
                 assert.deepEqual(steps, [
                     t('Reading selected changes…'),
                     t('Read {0} changed files.', 2),
+                    t('Analyzing change purposes and dependencies…'),
+                    t('Connected. Waiting for change analysis…'),
+                    t('Receiving change analysis…'),
+                    t('Draft purposes received: {0}', 1),
+                    t('Draft purposes received: {0}', 2),
+                    t('Change themes ({0}) · Planned drafts ({1})', 2, 2),
                     t('Sending the grouping request and waiting for a response…'),
                     t('Waiting for draft text…'),
                     t('Receiving draft groups…'),
@@ -458,14 +470,13 @@ suite('Commit model calls', () => {
                     'Update guide',
                     t('Preparing draft diffs ({0}/{1})…', 0, 2),
                     t('Preparing draft diffs ({0}/{1})…', 1, 2),
-                    t('Checking the starting tree…'),
                     t('Draft checks complete: {0}/{1}', 0, 2),
                     t('Draft checks complete: {0}/{1}', 1, 2),
                     t('Draft checks complete: {0}/{1}', 2, 2),
                 ]);
                 const status = events.filter(event => event.type === 'status');
                 assert.deepEqual(status.flatMap(event => event.step ? [event.step] : []),
-                    ['changes', 'changes', 'grouping', 'grouping', 'grouping']);
+                    ['changes', 'changes', ...Array(6).fill('analysis'), 'grouping', 'grouping', 'grouping']);
                 const timestamps = status.map(event => event.at);
                 assert.ok(timestamps.every((time, index) => index === 0 || time >= timestamps[index - 1]));
                 const checks = events.filter(event => event.type === 'check');
@@ -477,11 +488,11 @@ suite('Commit model calls', () => {
                 assert.deepEqual(result?.drafts.map(d => d.message), ['Fix } in a string', 'Update guide']);
                 assert.deepEqual(events.filter(e => e.type === 'diff').map(e => e.files[0].patch),
                     result?.drafts.map(d => d.files[0].patch));
-                assert.equal(requests.length, 1);
+                assert.equal(requests.length, 2);
                 waitForConnection = false;
                 const cancelled: DraftProgress[] = [];
                 const abort = new AbortController();
-                const stopped = await composition.start('working', '', false, abort.signal, 'quick', event => {
+                const stopped = await composition.start('working', '', false, abort.signal, event => {
                     cancelled.push(event);
                     if (event.type === 'append') { abort.abort(); }
                 });
@@ -490,10 +501,10 @@ suite('Commit model calls', () => {
                 assert.ok(!cancelled.some(event => event.type === 'diff'));
 
                 // A clean HTTP EOF after a complete draft is still an incomplete provider response.
-                await assert.rejects(composition.start('working', '', false, new AbortController().signal, 'quick', event => {
+                await assert.rejects(composition.start('working', '', false, new AbortController().signal, event => {
                     if (event.type === 'append') { interrupt(); }
                 }));
-                assert.equal(requests.length, 3);
+                assert.equal(requests.length, 6);
                 assert.equal((await git.headState()).head, '');
             } finally { await rm(root, { recursive: true, force: true }); }
         });

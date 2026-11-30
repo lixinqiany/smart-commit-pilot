@@ -23,7 +23,6 @@ export function scopeLabels() {
         ...settingsLabels(), ...progressLabels(), title: t('Commit drafts'), scope: t('Change scope'), files: t('Files'),
         guidance: t('Grouping instructions (optional)'), example: t('For example, separate the UI changes from the retry fix.'),
         compose: t('Generate drafts with AI'), manual: t('Group manually'),
-        depth: t('Planning mode'), auto: t('Automatic'), quick: t('Quick · group in one round'), deep: t('Deep · analyze, group and order'),
         aiHint: t('Send the selected changes to the AI model.'), manualHint: t('Group changes locally without AI.'),
         pending: t('Preparing drafts…'), loading: t('Reading files…'), empty: t('No changes in the selected scope.'),
         status: { A: t('Added'), M: t('Modified'), D: t('Deleted'), R: t('Renamed'), C: t('Copied'), T: t('File type changed') },

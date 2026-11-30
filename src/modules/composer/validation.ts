@@ -3,6 +3,7 @@ import { access, mkdir, symlink } from 'node:fs/promises';
 import { join, posix, sep } from 'node:path';
 import { env, l10n } from 'vscode';
 import { ComposerGit, withScratch } from './git';
+import { mapConcurrent } from './mapConcurrent';
 import { Draft, Group, Plan } from './plan';
 
 interface Issue { file?: string; line?: number; code: string; message: string; missing?: string }
@@ -78,6 +79,10 @@ export class SequenceValidator {
         this.cache.set(tree, result);
         return result;
     }
+    async prepareBase(tree: string) {
+        // verify() retries a failed speculative read and reports a persistent error.
+        try { await this.result(tree); } catch { /* Planning can still finish. */ }
+    }
     async verify(plan: Plan, report: (text: string) => void, onCheck?: CheckProgress): Promise<Plan> {
         if (!this.cache.has(plan.snapshot.base)) { report(l10n.t('Checking the starting tree…')); }
         const base = await this.result(plan.snapshot.base);
@@ -100,25 +105,7 @@ export class SequenceValidator {
             return { ...draft, check };
         };
 
-        const drafts = new Array<Draft>(plan.drafts.length);
-        // Independent trees can be checked together. Limit concurrent TypeScript processes.
-        const workers = onCheck ? 2 : 1;
-        let next = 0;
-        let failed = false;
-        const worker = async () => {
-            try {
-                while (!failed && next < plan.drafts.length) {
-                    const index = next++;
-                    drafts[index] = await verifyDraft(plan.drafts[index], index);
-                }
-            } catch (error) {
-                failed = true;
-                throw error;
-            }
-        };
-        const settled = await Promise.allSettled(Array.from({ length: workers }, worker));
-        const rejected = settled.find(result => result.status === 'rejected');
-        if (rejected) { throw rejected.reason; }
+        const drafts = await mapConcurrent(plan.drafts, 2, verifyDraft);
         return { ...plan, drafts };
     }
 }

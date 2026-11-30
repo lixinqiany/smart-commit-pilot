@@ -40,7 +40,7 @@ A retry fix, its regression test, and an unrelated documentation edit can all be
 
 ![Two draft commits in the review panel. The selected draft contains the HTTP 429 fix and its test. The separate CLI documentation draft is locked.](images/commit-review.png)
 
-- **Plan.** Automatic mode groups small changes in one round and analyzes, groups, and orders complex changes over multiple rounds. Choose **Group manually** to build the drafts locally.
+- **Plan.** Composer analyzes the selected changes together, groups them by purpose, and orders the drafts using their dependencies. To set a count, enter a grouping instruction such as “Split into 3 commits”. Composer checks the count during analysis and grouping. Choose **Group manually** to build the drafts locally.
 - **Review.** Read each diff, edit the message, and drag drafts to reorder them. Use **Select part of this file** and **Move selected changes…** to move a block or individual edit to another draft.
 - **Refine.** **Lock draft** preserves its diff and message. Choose **Refine with AI…** to regroup the unlocked drafts, or use a single draft’s actions to split it further or rewrite its message.
 - **Commit.** The preview shows per-commit Git checks and, where applicable, manifest and TypeScript diagnostics. Confirm the ordered list to create the commits with your hooks and configured signing. A changed branch or snapshot requires a fresh preview.

@@ -22,6 +22,24 @@ export function draftId(edits: number[]): string {
     return [...edits].sort((left, right) => left - right).join(',');
 }
 
+export function streamObjects(path: string, onObject: (value: unknown) => void): (delta: string) => void {
+    const parser = new JSONParser({ paths: [path], keepStack: false });
+    let started = false, failed = false;
+    parser.onValue = ({ value }) => onObject(value);
+    // The full-response parser owns validation, retries and errors.
+    parser.onError = () => { failed = true; };
+    return delta => {
+        if (failed || parser.isEnded) { return; }
+        if (!started) {
+            const first = delta.indexOf('{'); // The response may start with a Markdown fence.
+            if (first < 0) { return; }
+            started = true;
+            delta = delta.slice(first);
+        }
+        parser.write(delta);
+    };
+}
+
 export class DraftPreview {
     private readonly paths = new Map<number, string>();
     private groups: Group[] = [];
@@ -40,25 +58,11 @@ export class DraftPreview {
     startResponse(anchors?: ReadonlySet<number>): (delta: string) => void {
         this.sync([]);
         const reader = groupReader(this.files, anchors);
-        const parser = new JSONParser({ paths: ['$.commits.*'], keepStack: false });
-        let started = false, failed = false;
-        parser.onValue = ({ value }) => {
+        return streamObjects('$.commits.*', value => {
             const group = reader.read(value);
             this.groups.push(group);
             this.notify({ type: 'append', draft: this.describe(group) });
-        };
-        // The full-response parser owns validation, retries and errors.
-        parser.onError = () => { failed = true; };
-        return delta => {
-            if (failed || parser.isEnded) { return; }
-            if (!started) {
-                const first = delta.indexOf('{'); // The response may start with a Markdown fence.
-                if (first < 0) { return; }
-                started = true;
-                delta = delta.slice(first);
-            }
-            parser.write(delta);
-        };
+        });
     }
 
     sync(groups: Group[]): void {

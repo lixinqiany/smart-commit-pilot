@@ -18,11 +18,11 @@ function fileRow(file, labels) {
 
 export function scopeView(data, send, postMessage) {
     const l = data.labels;
-    let selected = data.choices[0].scope, depth = 'auto', request = 0, busy = false, empty = false;
+    let selected = data.choices[0].scope, request = 0, busy = false, empty = false;
     const form = el('form', 'scope-picker');
     const title = el('h1', '', l.title);
     title.tabIndex = -1;
-    const settings = settingsTool(data, () => send('model'), value => { depth = value; });
+    const settings = settingsTool(data, () => send('model'));
     const heading = el('div', 'scope-heading');
     const repo = el('div', 'scope-repo');
     repo.append(el('span', '', data.product));
@@ -97,7 +97,7 @@ export function scopeView(data, send, postMessage) {
     composer.append(label, guidance, actions);
 
     function start(type) {
-        if (!busy && !empty) send(type, {scope: selected, guidance: guidance.value.trim(), depth});
+        if (!busy && !empty) send(type, {scope: selected, guidance: guidance.value.trim()});
     }
     function setBusy(value) {
         busy = value;

@@ -64,31 +64,12 @@ export function disclosure(label, glyph) {
     return { root, trigger, panel, close };
 }
 
-export function settingsTool(data, selectModel, onDepth) {
+export function settingsTool(data, selectModel) {
     const l = data.labels;
     const tool = disclosure(l.settings, 'settings');
     const model = modelButton(data.model, l.model, () => { tool.close(); selectModel(); });
     const row = el('div', 'setting-model');
     row.append(el('span', 'tool-label', l.modelLabel), model);
     tool.panel.append(row);
-    if (onDepth) {
-        const modes = el('fieldset', 'setting-modes');
-        modes.append(el('legend', 'tool-label', l.depth));
-        modes.addEventListener('keydown', event => {
-            if (event.key === 'Enter') { event.preventDefault(); tool.close(); }
-        });
-        for (const [value, title] of [['auto', l.auto], ['quick', l.quick], ['deep', l.deep]]) {
-            const choice = el('label', 'setting-option');
-            const radio = el('input', 'sr-only');
-            radio.type = 'radio';
-            radio.name = 'depth';
-            radio.value = value;
-            radio.checked = value === 'auto';
-            radio.addEventListener('change', () => onDepth(value));
-            choice.append(radio, el('span', '', title), icon('check'));
-            modes.append(choice);
-        }
-        tool.panel.append(modes);
-    }
     return { root: tool.root, model };
 }

@@ -7,6 +7,8 @@ Group related changes under Unreleased during development and assign one version
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-30
+
 ### Added
 
 - Show Pull on local branches behind their upstream. Pull the current branch or fast-forward an inactive branch from its row.

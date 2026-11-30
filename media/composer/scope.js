@@ -1,4 +1,4 @@
-import { el, button } from './controls.js';
+import { el, button, countField } from './controls.js';
 import { icon, settingsTool } from './panel-tools.js';
 
 function fileRow(file, labels) {
@@ -93,11 +93,13 @@ export function scopeView(data, send, postMessage) {
     const manual = button(l.manual, 'compose-manual', () => start('manual'));
     manual.title = l.manualHint;
     manual.setAttribute('aria-description', l.manualHint);
-    actions.append(manual, generate);
+    const target = countField(l);
+    actions.append(target.root, manual, generate);
     composer.append(label, guidance, actions);
 
     function start(type) {
-        if (!busy && !empty) send(type, {scope: selected, guidance: guidance.value.trim()});
+        if (busy || empty || (type === 'choose' && !target.input.reportValidity())) return;
+        send(type, {scope: selected, guidance: guidance.value.trim(), targetCount: type === 'choose' ? target.value() : undefined});
     }
     function setBusy(value) {
         busy = value;

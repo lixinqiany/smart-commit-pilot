@@ -124,3 +124,16 @@ header > .panel-tool { margin-inline-start: auto; }
     .tool-popup { border-color: CanvasText; }
     .scope-option:has(input:checked) { color: HighlightText; background: Highlight; }
 }
+
+.scope-composer .draft-count-control, .draft-count-control {
+    display: inline-flex; align-items: center; gap: 6px; font-size: .93em; color: var(--muted);
+}
+.compose-actions .draft-count-control { margin-inline-end: auto; }
+.draft-count-input, .refine-kind {
+    border: 1px solid var(--vscode-input-border, var(--edge)); border-radius: 3px; padding: 3px 6px;
+    background: var(--vscode-dropdown-background, var(--vscode-editor-background));
+    color: var(--vscode-dropdown-foreground, var(--vscode-foreground)); font: inherit;
+}
+.draft-count-input { width: 6em; }
+.refine-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 9px; }
+.draft-count-control[hidden] { display: none; }

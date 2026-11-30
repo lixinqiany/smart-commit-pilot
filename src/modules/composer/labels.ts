@@ -3,7 +3,7 @@ import { l10n } from 'vscode';
 const t = l10n.t;
 
 function settingsLabels() {
-    return { settings: t('Draft settings'), modelLabel: t('Split model'), model: t('Select a model') };
+    return { settings: t('Draft settings'), targetCount: t('Draft count'), autoCount: t('Auto'), modelLabel: t('Split model'), model: t('Select a model') };
 }
 
 function progressLabels() {
@@ -35,7 +35,10 @@ export function reviewLabels(count?: number) {
         changes: t('Changes'), files: t('Files'), refine: t('Refine with AI…'),
         apply: count === undefined || count === 1 ? t('Create commit…') : t('Create {0} commits…', count),
         lock: t('Lock draft'), unlock: t('Unlock draft'), locked: t('Locked'),
-        lockHint: t('Keep this diff and message when refining other drafts.'),
+        unlockHint: t('Allow this draft to be edited again.'), lockHint: t('Keep this diff and message when refining other drafts.'),
+        refineScope: t('What to update'), regroup: t('Adjust grouping'), messagesOnly: t('Edit messages only'),
+        messagesExample: t('For example, write the messages in Chinese.'),
+        preparingDiff: t('Preparing diff…'), diffReady: t('Diff ready · Pending check'),
         refineLabel: t('How should AI change the unlocked drafts?'), refineExample: t('For example, separate the UI changes from the retry fix.'),
         update: t('Update drafts'), back: t('Back to review'), checked: t('Checks run'), issues: t('New issues'),
         pendingCheck: t('Pending check'), checking: t('Checking…'), checkIncomplete: t('Check incomplete'),

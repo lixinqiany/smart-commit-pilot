@@ -1,4 +1,4 @@
-import { el, button } from './controls.js';
+import { el, button, countField } from './controls.js';
 import { icon } from './panel-tools.js';
 
 export function verification(check, l) {
@@ -140,7 +140,7 @@ export function generationProgress(labels, stop) {
     return view;
 }
 
-export function reviewActions(l, send, previous, elapsedMs) {
+export function reviewActions(l, send, previous, elapsedMs, requiredCount) {
     const root = el('footer');
     const toolbar = el('div', 'review-actions');
     const refine = button(l.refine, 'secondary with-icon', () => showForm(true));
@@ -161,11 +161,31 @@ export function reviewActions(l, send, previous, elapsedMs) {
     input.rows = 2;
     input.placeholder = l.refineExample;
     input.value = previous?.text ?? '';
+    const options = el('div', 'refine-options');
+    const kind = el('select', 'refine-kind');
+    kind.setAttribute('aria-label', l.refineScope);
+    for (const [value, text] of [['groups', l.regroup], ['messages', l.messagesOnly]]) {
+        const option = el('option', '', text);
+        option.value = value;
+        kind.append(option);
+    }
+    kind.value = previous?.kind ?? 'groups';
+    const target = countField(l, requiredCount);
+    target.input.value = previous?.count ?? '';
+    options.append(kind, target.root);
+    function syncKind() {
+        const onlyMessages = kind.value === 'messages';
+        target.root.hidden = onlyMessages;
+        target.input.disabled = onlyMessages;
+        input.placeholder = onlyMessages ? l.messagesExample : l.refineExample;
+    }
+    syncKind();
+    kind.addEventListener('change', syncKind);
     const actions = el('div', 'refinement-actions');
     const submit = el('button', 'primary', l.update);
     submit.type = 'submit';
     actions.append(button(l.back, 'compose-manual', () => showForm(false)), submit);
-    form.append(label, input, actions);
+    form.append(options, label, input, actions);
     root.append(toolbar, form);
 
     function showForm(open, focus = true) {
@@ -175,7 +195,11 @@ export function reviewActions(l, send, previous, elapsedMs) {
         if (focus) (open ? input : refine).focus();
     }
     showForm(!!previous?.open, false);
-    form.addEventListener('submit', event => { event.preventDefault(); send('refine', {guidance: input.value.trim()}); });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const messagesOnly = kind.value === 'messages';
+        send('refine', {guidance: input.value.trim(), messagesOnly, targetCount: messagesOnly ? undefined : target.value()});
+    });
     form.addEventListener('keydown', event => {
         if (event.key === 'Escape') { event.preventDefault(); showForm(false); }
         if (event.target === input && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -185,8 +209,9 @@ export function reviewActions(l, send, previous, elapsedMs) {
     });
     return {
         root,
-        get state() { return {open: !form.hidden, text: input.value}; },
+        get state() { return {open: !form.hidden, text: input.value, kind: kind.value, count: target.input.value}; },
         update(busy, drafts) {
+            target.input.disabled = busy || kind.value === 'messages';
             const allLocked = drafts.every(d => d.locked);
             if (allLocked && !form.hidden) showForm(false, false);
             refine.title = allLocked ? l.allLocked : '';

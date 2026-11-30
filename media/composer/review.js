@@ -96,7 +96,8 @@ function draftCheckText(draft) {
     if (draft.check?.issues.length) return l.issues + ' · ' + draft.check.issues.length;
     if (draft.check?.skipped) return l.checkIncomplete;
     if (draft.check) return l.checked;
-    if (generation) return draft.checking ? l.checking : l.pendingCheck;
+    if (generation && !draft.files) return l.preparingDiff;
+    if (generation) return draft.checking ? l.checking : l.diffReady;
     return '';
 }
 function updateDraftCheck(row, draft) {
@@ -164,7 +165,7 @@ function renderDetail(previousDetail) {
     if (!generation) {
         const lock = button(draft.locked ? l.unlock : l.lock, 'lock-draft with-icon', () => send('lock'));
         lock.prepend(icon(draft.locked ? 'lock' : 'unlock'));
-        lock.title = l.lockHint;
+        lock.title = draft.locked ? l.unlockHint : l.lockHint;
         lock.setAttribute('aria-pressed', String(!!draft.locked));
         head.append(lock, draftMenu(l));
     }
@@ -264,15 +265,19 @@ function showDrafts(index, focus, previousDetail) {
 function renderPlan(data) {
     const fromGeneration = generation?.reviewing;
     const previousActions = pending === 'refine' ? undefined : actions?.state;
-    const selectedId = fromGeneration ? plan.drafts[active]?.id : undefined;
+    const keepSelection = fromGeneration || ['refine', 'reword', 'lock'].includes(pending);
+    const selectedId = keepSelection ? plan?.drafts[active]?.id : undefined;
     const sameDraft = selectedId === undefined ? -1 : data.drafts.findIndex(draft => draft.id === selectedId);
     const previousDetail = sameDraft < 0 ? undefined : saveDetail();
+    const focused = document.activeElement;
+    const focusedFile = previousDetail && focused?.closest('details.file')?.dataset.path;
+    const focusedMessage = previousDetail && focused === detail.querySelector('.message');
     generation?.dispose();
     generation = undefined;
     scope = undefined;
     plan = data;
     busy = false;
-    actions = reviewActions(data.labels, send, fromGeneration ? undefined : previousActions, data.elapsedMs);
+    actions = reviewActions(data.labels, send, fromGeneration ? undefined : previousActions, data.elapsedMs, data.requiredCount);
     if (fromGeneration) {
         root.querySelector('footer').replaceWith(actions.root);
         reviewSettings.hidden = false;
@@ -280,7 +285,11 @@ function renderPlan(data) {
         renderLayout(data, actions.root);
     }
     if (data.warning) { alert.textContent = data.warning; alert.hidden = false; }
-    showDrafts(sameDraft < 0 ? data.active : sameDraft, true, previousDetail);
+    showDrafts(sameDraft < 0 ? data.active : sameDraft, !focusedFile && !focusedMessage, previousDetail);
+    if (focusedFile) {
+        [...detail.querySelectorAll('details.file')].find(file => file.dataset.path === focusedFile)
+            ?.querySelector('summary')?.focus({preventScroll: true});
+    } else if (focusedMessage) { detail.querySelector('.message')?.focus({preventScroll: true}); }
 }
 function showWaiting(labels) {
     generation = generationProgress(labels, () => vscode.postMessage({type: 'stopGeneration'}));
@@ -332,6 +341,7 @@ function updateGeneration(event) {
     } else if (event.type === 'diff') {
         const draft = plan.drafts[event.index];
         draft.files = event.files;
+        updateDraftCheck(nav.children[event.index], draft);
         nav.children[event.index].querySelector('.draft-file-count').textContent = plan.labels.files + ' · ' + fileCount(draft);
         if (event.index === active) renderDetail(saveDetail());
     } else if (event.type === 'check') {

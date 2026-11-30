@@ -10,7 +10,7 @@ import { Plan } from './plan';
 const t = vscode.l10n.t;
 
 interface Action {
-    type?: string; scope?: unknown; guidance?: unknown; messages?: unknown;
+    type?: string; scope?: unknown; guidance?: unknown; messages?: unknown; targetCount?: unknown; messagesOnly?: unknown;
     from?: unknown; to?: unknown; edits?: unknown; revision?: unknown; request?: number;
 }
 
@@ -74,7 +74,7 @@ export class ReviewPanel {
             return;
         }
         void this.panel.webview.postMessage({ type: 'plan', ...this.panelContext(), revision: ++this.revision, active, warning: this.plan.warning,
-            scope: this.scopeTitle(this.plan.snapshot.scope), elapsedMs: this.generationDuration,
+            scope: this.scopeTitle(this.plan.snapshot.scope), elapsedMs: this.generationDuration, requiredCount: this.plan.session?.requiredCount,
             drafts: this.plan.drafts.map(({ message, files, edits, locked, check }) =>
                 ({ id: draftId(edits), message, files, locked, check, canSplit: edits.length > 1 })),
             labels: reviewLabels(this.plan.drafts.length) });
@@ -130,6 +130,10 @@ export class ReviewPanel {
         if (this.busy) { return; }
         this.busy = true;
         try {
+            const targetCount = action.targetCount;
+            if (targetCount !== undefined && (typeof targetCount !== 'number' || !Number.isSafeInteger(targetCount) || targetCount < 1)) {
+                throw new Error(t('Enter a positive whole number of drafts.'));
+            }
             if (action.type === 'model') {
                 await this.composition.selectModel();
                 return;
@@ -145,7 +149,7 @@ export class ReviewPanel {
                     this.generation = { controller, drafts: [], status: t('Reading selected changes…'), steps: [], scope: action.scope, startedAt };
                     this.showGeneration();
                     const plan = await this.composition.start(action.scope, action.guidance, false, controller.signal,
-                        event => this.progress(event));
+                        event => this.progress(event), targetCount);
                     if (plan && !controller.signal.aborted) {
                         this.generationDuration = performance.now() - startedAt;
                         this.display(plan);
@@ -161,7 +165,7 @@ export class ReviewPanel {
             if (action.type === 'apply') { await this.commitReviewed(plan); return; }
             if (action.type === 'refine') {
                 if (typeof action.guidance === 'string') {
-                    this.display(await this.composition.refine(plan, action.guidance, signal));
+                    this.display(await this.composition.refine(plan, action.guidance, signal, action.messagesOnly === true, targetCount));
                 }
                 return;
             }

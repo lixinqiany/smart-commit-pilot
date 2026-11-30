@@ -77,7 +77,10 @@
         "command": "smart-commit-pilot.branches.switch",
         "title": "%branches.switch%",
         "category": "Smart Git Pilot",
-        "icon": "$(arrow-swap)"
+        "icon": {
+          "light": "images/branches/switch-light.svg",
+          "dark": "images/branches/switch-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.create",
@@ -89,13 +92,19 @@
         "command": "smart-commit-pilot.branches.refresh",
         "title": "%branches.refresh%",
         "category": "Smart Git Pilot",
-        "icon": "$(refresh)"
+        "icon": {
+          "light": "images/branches/refresh-light.svg",
+          "dark": "images/branches/refresh-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.switchTo",
         "title": "%branches.switchTo%",
         "category": "Smart Git Pilot",
-        "icon": "$(arrow-swap)",
+        "icon": {
+          "light": "images/branches/switch-light.svg",
+          "dark": "images/branches/switch-dark.svg"
+        },
         "enablement": "viewItem =~ /^pilotBranch/"
       },
       {
@@ -109,7 +118,10 @@
         "command": "smart-commit-pilot.branches.createFrom",
         "title": "%branches.createFrom%",
         "category": "Smart Git Pilot",
-        "icon": "$(add)"
+        "icon": {
+          "light": "images/branches/create-light.svg",
+          "dark": "images/branches/create-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.delete",
@@ -123,7 +135,7 @@
         "category": "Smart Git Pilot",
         "icon": {
           "light": "images/branches/local-idle.svg",
-          "dark": "images/branches/local-idle.svg"
+          "dark": "images/branches/local-idle-dark.svg"
         }
       },
       {
@@ -141,7 +153,7 @@
         "category": "Smart Git Pilot",
         "icon": {
           "light": "images/branches/remote-idle.svg",
-          "dark": "images/branches/remote-idle.svg"
+          "dark": "images/branches/remote-idle-dark.svg"
         }
       },
       {
@@ -157,7 +169,10 @@
         "command": "smart-commit-pilot.branches.addRemote",
         "title": "%branches.addRemote%",
         "category": "Smart Git Pilot",
-        "icon": "$(add)"
+        "icon": {
+          "light": "images/branches/create-light.svg",
+          "dark": "images/branches/create-dark.svg"
+        }
       },
       {
         "command": "smart-commit-pilot.branches.listLayout",
@@ -177,7 +192,7 @@
         "category": "Smart Git Pilot",
         "icon": {
           "light": "images/branches/tags-idle.svg",
-          "dark": "images/branches/tags-idle.svg"
+          "dark": "images/branches/tags-idle-dark.svg"
         }
       },
       {
@@ -195,7 +210,7 @@
         "category": "Smart Git Pilot",
         "icon": {
           "light": "images/branches/contributors-idle.svg",
-          "dark": "images/branches/contributors-idle.svg"
+          "dark": "images/branches/contributors-idle-dark.svg"
         }
       },
       {
@@ -516,8 +531,18 @@
         "id": "smartGitPilot.currentBranchForeground",
         "description": "%branches.currentColor%",
         "defaults": {
-          "light": "#16796F",
-          "dark": "#82D8C7",
+          "light": "#084EAA",
+          "dark": "#ABDCFF",
+          "highContrast": "foreground",
+          "highContrastLight": "foreground"
+        }
+      },
+      {
+        "id": "smartGitPilot.branchForeground",
+        "description": "%branches.branchColor%",
+        "defaults": {
+          "light": "#2563AA",
+          "dark": "#80BAFF",
           "highContrast": "foreground",
           "highContrastLight": "foreground"
         }

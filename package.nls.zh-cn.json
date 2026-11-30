@@ -30,6 +30,7 @@
   "branches.listLayout": "以列表显示",
   "branches.treeLayout": "以树形显示",
   "branches.currentColor": "Smart Git Pilot 中当前本地分支标记的颜色。",
+  "branches.branchColor": "Smart Git Pilot 中其他分支标记的颜色。",
   "branches.currentIcon": "用实心节点表示当前检出的分支。",
   "branches.tags": "标签",
   "branches.tagsActive": "标签（已选中）",

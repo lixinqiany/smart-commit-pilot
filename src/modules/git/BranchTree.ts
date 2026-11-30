@@ -285,7 +285,7 @@ export class BranchTree implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
             item.label = { label: node.label, highlights: [[0, node.label.length]] };
             item.iconPath = new vscode.ThemeIcon('smart-git-pilot-current-branch', new vscode.ThemeColor('smartGitPilot.currentBranchForeground'));
         } else {
-            item.iconPath = new vscode.ThemeIcon('git-branch');
+            item.iconPath = new vscode.ThemeIcon('git-branch', new vscode.ThemeColor('smartGitPilot.branchForeground'));
         }
         const details = [formatRelativeTime(branch.date)];
         if (branch.upstream) {

@@ -7,6 +7,10 @@ Group related changes under Unreleased during development and assign one version
 
 ## [Unreleased]
 
+### Changed
+
+- Redraw the branch toolbar icons on a 16-pixel grid. Use blue icons in light and dark themes and underline the selected view.
+
 ## [0.3.2] - 2026-11-26
 
 ### Added

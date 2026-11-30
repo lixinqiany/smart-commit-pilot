@@ -30,6 +30,7 @@
   "branches.listLayout": "以清單顯示",
   "branches.treeLayout": "以樹狀顯示",
   "branches.currentColor": "Smart Git Pilot 中目前本機分支標記的顏色。",
+  "branches.branchColor": "Smart Git Pilot 中其他分支標記的顏色。",
   "branches.currentIcon": "用實心節點表示目前簽出的分支。",
   "branches.tags": "標籤",
   "branches.tagsActive": "標籤（已選取）",

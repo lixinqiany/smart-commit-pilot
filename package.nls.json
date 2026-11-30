@@ -30,6 +30,7 @@
   "branches.listLayout": "View as List",
   "branches.treeLayout": "View as Tree",
   "branches.currentColor": "Color of the checked-out branch indicator in Smart Git Pilot.",
+  "branches.branchColor": "Color of other branch indicators in Smart Git Pilot.",
   "branches.currentIcon": "Branch with filled nodes for the current checkout.",
   "branches.tags": "Tags",
   "branches.tagsActive": "Tags (Selected)",

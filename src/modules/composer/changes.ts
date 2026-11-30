@@ -31,7 +31,7 @@ function decode(buffer: Buffer): string | undefined {
 // so an insertion/deletion is never paired with a guessed counterpart.
 function textEdits(diff: string, original: string[], updated: string[]): Edit[] {
     const edits: Edit[] = [];
-    for (const header of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/gm)) {
+    for (const header of diff.matchAll(/(?:^|\n)@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@([^\n]*)/g)) {
         const removed = Number(header[2] ?? 1);
         const added = Number(header[4] ?? 1);
         const oldStart = Number(header[1]) - (removed ? 1 : 0);
@@ -89,7 +89,7 @@ async function readEdits(git: ComposerGit, snapshot: Snapshot, file: ChangedFile
     if (simple) {
         const diff = await git.text(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--unified=0',
             '--inter-hunk-context=0', before.oid, after.oid]);
-        if (/^@@ /m.test(diff)) {
+        if (/(?:^|\n)@@ /.test(diff)) {
             const original = decode(await git.run(['cat-file', 'blob', before.oid]));
             const updated = decode(await git.run(['cat-file', 'blob', after.oid]));
             if (original !== undefined && updated !== undefined) {

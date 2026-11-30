@@ -184,6 +184,20 @@ suite('Split commits', function () {
         assert.equal(await git.text(['write-tree']), snapshot.staged);
     });
 
+    test('Treats header-like text after a Unicode separator or bare CR as file content', async () => {
+        await writeFile(file(), 'old value\n');
+        await git.run(['add', '.']);
+        await git.run(['commit', '-qm', 'Original text']);
+        const line = 'new value\u2028@@ -88 +88 @@ example\rdiff --git a/not-a-file b/not-a-file\n';
+        await writeFile(file(), line);
+        const { snapshot, files } = await source('working');
+        assert.equal(files[0].edits.length, 1);
+        const plan = await buildPlan(git, snapshot, files, [{ message: 'Update text', edits: [1] }]);
+        assert.deepEqual(plan.drafts[0].files.map(f => f.path), [filename]);
+        assert.ok(plan.drafts[0].files[0].patch.includes('+' + line));
+        assert.equal(plan.drafts[0].tree, snapshot.target);
+    });
+
     test('Tracks interleaved lines of a new file and keeps an indivisible binary change whole', async () => {
         await writeFile(file(), 'same\nsame\nlast');
         await writeFile(join(root, 'image.bin'), Buffer.from([0,12,255]));

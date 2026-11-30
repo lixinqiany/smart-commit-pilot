@@ -90,7 +90,7 @@ export async function buildPlan(git: ComposerGit, snapshot: Snapshot, files: Cha
             const diff = (await git.run(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff',
                 '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', previous, tree])).toString();
             const paths = (await git.run(['diff', '--name-only', '--no-renames', '-z', previous, tree])).toString().split('\0').filter(Boolean);
-            const patches = diff.split(/^(?=diff --git )/m).filter(Boolean);
+            const patches = diff.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
             const selections = previewSelections(changed, current, included);
             if (paths.length !== patches.length || paths.some(path => !selections.has(path))) {
                 throw new Error(l10n.t('Could not build an exact diff preview.'));

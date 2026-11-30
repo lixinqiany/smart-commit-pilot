@@ -301,9 +301,11 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
 
 export function requestsMessageEdit(guidance: string): boolean {
     const keepGrouping = /(?:保持|保留)(?:原有?|当前|當前|现有|現有)?(?:分[组組]|[顺順]序)|(?:keep|preserve) (?:the )?(?:(?:current|existing|original) )?(?:grouping|order)/gi;
-    const text = guidance.replace(keepGrouping, '');
-    if (/(?:不要|不[应應]?|[别別])(?:只|[仅僅])|\b(?:not|never) only\b/i.test(text) ||
-        /分[组組]|重排|拆[分成]|合[并併]|移[动動]|[调調]整[顺順]序|\b(?:regroup|reorder|split|merge|move)\b/i.test(text)) { return false; }
+    const negatedChinese = /(?:不要|不用|无需|無需|禁止|不|[别別])(?:再|重新)?(?:分[组組]|(?:改[变變]?|更改|[调調]整)(?:原有?|当前|當前|现有|現有)?(?:分[组組]|[顺順]序)|移[动動](?:文件|[档檔]案)|重排)/g;
+    const negatedEnglish = /\b(?:(?:do not|don['’]t|never) (?:regroup|reorder|move (?:the )?files|change (?:the )?(?:grouping|order))|without (?:regrouping|reordering|changing (?:the )?(?:grouping|order)))\b/gi;
+    const text = guidance.replace(keepGrouping, '').replace(negatedChinese, '').replace(negatedEnglish, '');
+    if (/(?:不要|不[应應]?|[别別])(?:只|[仅僅])|\b(?:not|never|don['’]t) only\b/i.test(text) ||
+        /分[组組]|重排|拆[分成]|合[并併]|移[动動]|[调調]整[顺順]序|\b(?:regroup|reorder|split|merge|move|change (?:the )?(?:grouping|order))\b/i.test(text)) { return false; }
     const message = /提交(?:信息|訊息|消息|说明|說明|[标標][题題])|\bcommit (?:messages?|titles?)\b/i;
     if (text !== guidance && message.test(text)) { return true; }
     return /(?:只|[仅僅])(?:需要|想|要)?(?:把|将|將|改|修改|重[写寫]|更新|[调調]整|翻[译譯])?\s*(?:所有|各[笔筆]|每[笔筆])?提交(?:信息|訊息|消息|说明|說明|[标標][题題])/.test(text) ||

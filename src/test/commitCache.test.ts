@@ -380,7 +380,7 @@ suite('Commit model calls', () => {
             replies = [JSON.stringify({ commits: groups.slice(1) }), JSON.stringify({ messages: [
                 { draft: 3, message: '文档' }, { draft: 1, message: '设置' },
             ] })];
-            const rewritten = await composition.refine(plan, '只把提交说明改成中文，保持原分组', signal);
+            const rewritten = await composition.refine(plan, '不要重新分组，只把提交说明改成中文', signal);
             assert.ok(rewritten);
             assert.deepEqual(rewritten.drafts.map(d => d.message), ['设置','Group 2','文档']);
             for (let i = 0; i < 3; i++) {

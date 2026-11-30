@@ -238,10 +238,15 @@ suite('Split commits', function () {
 
     test('Recognizes message edits without dropping additional grouping instructions', () => {
         for (const text of ['只把提交说明改成中文，保持原分组', '把提交信息改为中文，保持原分组',
+            '不要重新分组，只改提交说明', '只改提交说明，不要移动文件', '不改分組，只翻譯提交訊息',
+            "Don't regroup, only translate the commit messages", 'Rewrite the commit titles without changing the grouping',
             'Only change the commit messages', 'Rewrite the commit titles and preserve the existing order']) {
             assert.equal(requestsMessageEdit(text), true, text);
         }
         for (const text of ['不要只改提交说明，还要重新分组', '只改提交说明和分组', '只改提交按钮的颜色',
+            '不要重新分组，但要调整顺序和提交说明', "Don't only edit the commit messages",
+            "Don't regroup, but move the tests and update the commit messages",
+            'Only change the commit messages and change the grouping',
             'Only change the commit messages and move the tests to the last draft']) {
             assert.equal(requestsMessageEdit(text), false, text);
         }

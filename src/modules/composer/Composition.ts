@@ -87,9 +87,9 @@ export class Composition {
                 }
                 onProgress?.(event);
             };
-            const report: Report = (text, step) => {
+            const report: Report = (text, step, purpose) => {
                 notification(text, step);
-                publish({ type: 'status', text, at: performance.now(), ...(step ? { step } : {}) });
+                publish({ type: 'status', text, at: performance.now(), ...(step ? { step } : {}), ...(purpose ? { purpose } : {}) });
             };
             report(t('Reading selected changes…'), 'changes');
             const snapshot = await withScratch(dir => this.git.capture(scope, join(dir, 'index')));

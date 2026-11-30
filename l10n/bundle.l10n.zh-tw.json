@@ -258,6 +258,7 @@
   "Enter a positive whole number of drafts.": "草稿數量必須是正整數。",
   "Invalid change analysis.": "模型傳回的相依性分析格式有誤。",
   "Invalid commit order.": "模型傳回的提交順序有遺漏或重複。",
+  "Proposed draft purposes": "擬議提交方向",
   "Draft purposes received: {0}": "已收到 {0} 個草稿意圖",
   "Receiving change analysis…": "正在接收變更分析…",
   "Connected. Waiting for change analysis…": "已連線，正在等待變更分析…",

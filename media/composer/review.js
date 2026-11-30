@@ -342,13 +342,13 @@ function startGeneration(data) {
     busy = true;
     if (!generation) showWaiting(data.labels);
     generation.syncElapsed(data.elapsedMs);
-    for (const status of data.steps ?? []) generation.setStatus(status.text, status.step, status.at - data.startedAt);
+    for (const status of data.steps ?? []) generation.setStatus(status.text, status.step, status.at - data.startedAt, status.purpose);
     generation.setStatus(data.status);
     showGeneratingReview();
 }
 function updateGeneration(event) {
     if (event.type === 'status') {
-        generation.setStatus(event.text, event.step, plan ? event.at - plan.startedAt : undefined);
+        generation.setStatus(event.text, event.step, plan ? event.at - plan.startedAt : undefined, event.purpose);
     } else if (event.type === 'append') {
         const index = plan.drafts.length;
         plan.drafts.push(event.draft);

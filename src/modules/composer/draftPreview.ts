@@ -9,8 +9,8 @@ export interface PreviewDraft {
     checking?: boolean; check?: DraftCheck;
 }
 export type DraftStep = 'changes' | 'model' | 'analysis' | 'analysisRetry' | 'grouping' | 'groupingRetry';
-export interface DraftStatus { type: 'status'; text: string; at: number; step?: DraftStep }
-export type Report = (text: string, step?: DraftStep) => void;
+export interface DraftStatus { type: 'status'; text: string; at: number; step?: DraftStep; purpose?: string }
+export type Report = (text: string, step?: DraftStep, purpose?: string) => void;
 export type DraftProgress =
     | DraftStatus
     | { type: 'append'; draft: PreviewDraft }

@@ -195,7 +195,11 @@ export async function planGroups(ctx: PlannerContext, session: PlanningSession, 
             const read = streamObjects('$.drafts.*', value => {
                 if (value && typeof value === 'object' && 'purpose' in value && typeof value.purpose === 'string' &&
                     (requiredEditableDraftCount === undefined || purposes < requiredEditableDraftCount)) {
-                    report(l10n.t('Draft purposes received: {0}', ++purposes), step);
+                    const purpose = value.purpose.trim().replace(/\s+/g, ' ');
+                    if (purpose) {
+                        report(l10n.t('Draft purposes received: {0}', ++purposes), step,
+                            purpose.length > 160 ? purpose.slice(0, 159) + '…' : purpose);
+                    }
                 }
             });
             return ask(body, call, delta => {

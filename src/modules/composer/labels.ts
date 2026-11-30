@@ -10,6 +10,7 @@ function progressLabels() {
     return {
         progressTitle: t('Prepare commit drafts'), cancel: t('Cancel'), cancelling: t('Cancelling…'),
         readingChanges: t('Reading selected changes…'), planningBranch: t('AI draft planning'), elapsed: t('Elapsed: {0}', '{0}'),
+        proposedPurposes: t('Proposed draft purposes'),
         steps: {
             changes: t('Read Git changes'), model: t('Select a split model'), analysis: t('Analyze dependencies'),
             analysisRetry: t('Retry change analysis'), grouping: t('Group changes by purpose'),

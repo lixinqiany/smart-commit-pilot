@@ -538,6 +538,7 @@ suite('Commit model calls', () => {
                 const status = events.filter(event => event.type === 'status');
                 assert.deepEqual(status.flatMap(event => event.step ? [event.step] : []),
                     ['changes', 'changes', ...Array(6).fill('analysis'), 'grouping', 'grouping', 'grouping']);
+                assert.deepEqual(status.flatMap(event => event.purpose ? [event.purpose] : []), ['Fix', 'Docs']);
                 const timestamps = status.map(event => event.at);
                 assert.ok(timestamps.every((time, index) => index === 0 || time >= timestamps[index - 1]));
                 const checks = events.filter(event => event.type === 'check');

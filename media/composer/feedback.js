@@ -97,6 +97,7 @@ export function generationProgress(labels, stop) {
             return;
         }
         if (current) {
+            if (step === 'analysisRetry') current.purposes?.remove();
             current.row.removeAttribute('aria-current');
             current.marker.replaceChildren(icon('check'));
             current.detail.hidden = current.detail.textContent === current.startedWith;
@@ -119,7 +120,7 @@ export function generationProgress(labels, stop) {
         const time = el('span', 'generation-step-elapsed');
         row.append(marker, content, time);
         (branch?.children ?? trace).append(row);
-        current = {step, at, row, marker, detail, time, startedWith: text};
+        current = {step, at, row, marker, content, detail, time, startedWith: text};
         updateTimes();
     }
     const view = {
@@ -128,10 +129,20 @@ export function generationProgress(labels, stop) {
             if (Number.isFinite(milliseconds)) startedAt = Math.min(startedAt, performance.now() - milliseconds);
             updateTimes();
         },
-        setStatus(text, step, at) {
+        setStatus(text, step, at, purpose) {
             if (cancel.disabled) return;
             if (status.textContent !== text) status.textContent = text;
-            if (step && !view.reviewing) setStep(step, text, Number.isFinite(at) ? at : elapsed());
+            if (step && !view.reviewing) {
+                setStep(step, text, Number.isFinite(at) ? at : elapsed());
+                if (purpose) {
+                    if (!current.purposes) {
+                        current.purposes = el('ol', 'draft-purposes');
+                        current.purposes.setAttribute('aria-label', labels.proposedPurposes);
+                        current.content.append(current.purposes);
+                    }
+                    current.purposes.append(el('li', '', purpose));
+                }
+            }
         },
         dispose() { window.clearInterval(timer); },
     };

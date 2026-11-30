@@ -10,7 +10,8 @@ import { DraftPreview, DraftProgress, Report } from './draftPreview';
 import { assertUnlockedRange, draftSource } from './curation';
 import { ComposerGit, Scope, withScratch } from './git';
 import { buildPlan, Group, Plan } from './plan';
-import { Ask, PlannerContext, planGroups, PlanningSession } from './planner';
+import { requestedDraftCount } from './draftCount';
+import { Ask, PlannerContext, planGroups, PlanningSession, requestsMessageEdit, rewriteDraftMessages } from './planner';
 import { CheckProgress, dependencyOrder, intermediateErrors, SequenceValidator } from './validation';
 
 const t = vscode.l10n.t;
@@ -41,6 +42,12 @@ async function withProgress<T>(signal: AbortSignal, run: (signal: AbortSignal, r
         });
 }
 
+function afterManualEdit(plan: Plan, groups: Group[]) {
+    // A deliberate split or merge establishes the new target for further AI refinements.
+    return plan.session?.requiredCount !== undefined && plan.drafts.length !== groups.length ?
+        { ...plan.session, requiredCount: groups.length } : plan.session;
+}
+
 export class Composition {
     private lastAnalysis?: { key: string; analysis: NonNullable<PlanningSession['analysis']> };
 
@@ -68,7 +75,7 @@ export class Composition {
     }
 
     async start(scope: Scope, guidance: string, manual: boolean, signal: AbortSignal,
-        onProgress?: (event: DraftProgress) => void) {
+        onProgress?: (event: DraftProgress) => void, targetCount?: number) {
         return this.runTask(manual ? 'group_manually' : 'generate_commit_drafts', scope, signal, async (signal, notification, task) => {
             const publish = (event: DraftProgress) => { if (!signal.aborted) { onProgress?.(event); } };
             const report: Report = (text, step) => {
@@ -90,9 +97,9 @@ export class Composition {
             const connection = await this.connect(signal, task);
             if (!connection) { return; }
             const { model, ask } = connection;
-            const ctx = { model, convention: this.config.getPrompt(), files, guidance };
+            const ctx = { model, convention: this.config.getPrompt(), files, guidance, targetCount };
             const preview = onProgress ? new DraftPreview(files, publish) : undefined;
-            const key = JSON.stringify([snapshot.base, snapshot.target, scope, connection.provider, connection.baseUrl, model, ctx.convention, guidance]);
+            const key = JSON.stringify([snapshot.base, snapshot.target, scope, connection.provider, connection.baseUrl, model, ctx.convention, guidance, targetCount]);
             const analysis = this.lastAnalysis?.key === key ? this.lastAnalysis.analysis : undefined;
             task.progress('plan_drafts', { mode: 'deep', reusedAnalysis: !!analysis, files: files.length });
             // Retry a failed or interrupted attempt with a fresh analysis next time.
@@ -125,13 +132,23 @@ export class Composition {
         });
     }
 
-    async refine(plan: Plan, guidance: string, signal: AbortSignal) {
+    async refine(plan: Plan, guidance: string, signal: AbortSignal, messagesOnly = false, targetCount?: number) {
         return this.runTask('refine_commit_drafts', plan.snapshot.scope, signal, async (signal, report, task) => {
             if (plan.drafts.every(d => d.locked)) { throw new Error(t('Unlock a draft to continue.')); }
             const connection = await this.connect(signal, task);
             if (!connection) { return; }
             const { model, ask } = connection;
-            const ctx = { model, convention: this.config.getPrompt(), files: plan.source, guidance, previous: plan.drafts };
+            const ctx = { model, convention: this.config.getPrompt(), files: plan.source, guidance, previous: plan.drafts, targetCount };
+            if (messagesOnly || requestsMessageEdit(guidance)) {
+                const requested = targetCount ?? requestedDraftCount(guidance, true);
+                if (requested !== undefined && requested !== plan.drafts.length) {
+                    throw new Error(t('Choose regrouping to change the draft count.'));
+                }
+                report(t('Updating commit messages…'));
+                const messages = await rewriteDraftMessages(ctx, plan.drafts, ask);
+                return { ...plan, drafts: plan.drafts.map((draft, i) =>
+                    messages.has(i + 1) ? { ...draft, message: messages.get(i + 1)! } : draft) };
+            }
             const session = plan.session ?? { instructions: [] };
             const result = await planGroups(ctx, session, ask, report, { mode: 'refine', feedback: intermediateErrors(plan) });
             const revised = await buildPlan(this.git, plan.snapshot, plan.source, result.groups);
@@ -186,7 +203,7 @@ export class Composition {
             if (result.groups.length < 2) { throw new Error(t('AI kept these changes together. Describe what to separate and try again.')); }
             const groups = [...plan.drafts.slice(0, index), ...result.groups, ...plan.drafts.slice(index + 1)];
             const updated = await buildPlan(this.git, plan.snapshot, plan.source, groups);
-            return new SequenceValidator(this.git, signal).verify({ ...updated, session: plan.session }, report);
+            return new SequenceValidator(this.git, signal).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
         });
     }
 
@@ -208,7 +225,7 @@ export class Composition {
     rebuild(plan: Plan, groups: Group[], signal: AbortSignal) {
         return withProgress(signal, async (signal, report) => {
             const updated = await buildPlan(this.git, plan.snapshot, plan.source, groups);
-            return new SequenceValidator(this.git, signal).verify({ ...updated, session: plan.session }, report);
+            return new SequenceValidator(this.git, signal).verify({ ...updated, session: afterManualEdit(plan, groups) }, report);
         });
     }
 

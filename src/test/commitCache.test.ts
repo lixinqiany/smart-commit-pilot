@@ -310,7 +310,9 @@ suite('Commit model calls', () => {
             const revised = await composition.refine(deep, 'Improve the other messages', signal);
             assert.ok(revised);
             assert.equal(requests.length, 4);
-            assert.deepEqual(requests.map(prefix), Array(4).fill(prefix(requests[0])));
+            assert.deepEqual(prefix(requests[2]), prefix(requests[3]));
+            const snapshot = JSON.parse((prefix(requests[2]) as {content: {text: string}[]}).content[0].text);
+            assert.deepEqual(snapshot.files.map((file: {path: string}) => file.path), ['shared.ts', 'z.md']);
             assert.deepEqual(revised.drafts[1], deep.drafts[1]);
             assert.equal(revised.drafts[2].message, 'new docs title');
             const deltas: string[] = [];
@@ -336,6 +338,57 @@ suite('Commit model calls', () => {
             await assert.rejects(applyPlan(git, revised, false));
             assert.deepEqual(await git.headState(), before);
             assert.equal(await git.text(['diff', '--cached']), '');
+        } finally { await rm(root, { recursive: true, force: true }); }
+    });
+
+    test('Protects message-only edits, locked messages and the selected draft count', async function () {
+        this.timeout(20000);
+        const root = await mkdtemp(join(tmpdir(), 'pilot-review-cycle-'));
+        try {
+            const git = new ComposerGit(root, 'git');
+            await git.run(['init', '-q']);
+            for (const path of ['a','b','c']) { await writeFile(join(root, path), 'one line'); }
+            const original = git.run.bind(git);
+            let treeReads = 0;
+            git.run = async (args, ...rest) => {
+                if (args[0] === 'ls-tree') { treeReads++; }
+                return original(args, ...rest);
+            };
+            const composition = new Composition(git, {
+                getModel: () => 'model', setupModel: async () => undefined, getPrompt: () => '', log() {},
+                getBaseURLandSecrets: async () => ({ provider: Venders.OpenAI, baseUrl, apiKey: 'test' }),
+            });
+            const signal = new AbortController().signal;
+            const groups = [1,2,3].map(i => ({ message: 'Group ' + i, edits: [i] }));
+            replies = [JSON.stringify({ drafts: groups.map((g,i) => ({ purpose: g.message, anchorEdit: i+1, dependsOn: [] })) }),
+                JSON.stringify({ commits: groups })];
+            const plan = await composition.start('working', '', false, signal, undefined, 3);
+            assert.ok(plan);
+            assert.equal(treeReads, 4);
+            assert.equal(plan.session?.requiredCount, 3);
+            plan.drafts[1].locked = true;
+            treeReads = 0;
+
+            // A response trying to regroup is retried under the message-only schema.
+            replies = [JSON.stringify({ commits: groups.slice(1) }), JSON.stringify({ messages: [
+                { draft: 3, message: '文档' }, { draft: 1, message: '设置' },
+            ] })];
+            const rewritten = await composition.refine(plan, '只把提交说明改成中文，保持原分组', signal);
+            assert.ok(rewritten);
+            assert.deepEqual(rewritten.drafts.map(d => d.message), ['设置','Group 2','文档']);
+            for (let i = 0; i < 3; i++) {
+                assert.equal(rewritten.drafts[i].files, plan.drafts[i].files);
+                assert.equal(rewritten.drafts[i].check, plan.drafts[i].check);
+            }
+            assert.equal(treeReads, 0);
+            await assert.rejects(composition.refine(plan, '改成2个', signal, true));
+            // A deliberate manual merge changes the count.
+            plan.drafts[1].locked = false;
+            const revised = await composition.rebuild(plan, [
+                { message: 'AC', edits: [1,3] }, groups[1],
+            ], signal);
+            assert.ok(revised);
+            assert.equal(revised.session?.requiredCount, 2);
         } finally { await rm(root, { recursive: true, force: true }); }
     });
 

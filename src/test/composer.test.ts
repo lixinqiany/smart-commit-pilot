@@ -8,7 +8,7 @@ import { requestedDraftCount } from '../modules/composer/draftCount';
 import { DraftPreview, DraftProgress } from '../modules/composer/draftPreview';
 import { buildPlan, parseGroups } from '../modules/composer/plan';
 import { draftSource, mergeUnlocked, moveEdits, reorder } from '../modules/composer/curation';
-import { plannerRequest, planGroups } from '../modules/composer/planner';
+import { plannerRequest, planGroups, requestsMessageEdit } from '../modules/composer/planner';
 import { SequenceValidator } from '../modules/composer/validation';
 import { applyPlan } from '../modules/composer/apply';
 
@@ -215,9 +215,35 @@ suite('Split commits', function () {
         assert.throws(() => moveEdits(plan, 2, [3], 3));
     });
 
+    test('Recognizes message edits without dropping additional grouping instructions', () => {
+        for (const text of ['只把提交说明改成中文，保持原分组', '把提交信息改为中文，保持原分组',
+            'Only change the commit messages', 'Rewrite the commit titles and preserve the existing order']) {
+            assert.equal(requestsMessageEdit(text), true, text);
+        }
+        for (const text of ['不要只改提交说明，还要重新分组', '只改提交说明和分组', '只改提交按钮的颜色',
+            'Only change the commit messages and move the tests to the last draft']) {
+            assert.equal(requestsMessageEdit(text), false, text);
+        }
+    });
+
+    test('Limits a 50-file refinement to the one unlocked diff and keeps locked paths as context', async () => {
+        await Promise.all(Array.from({ length: 50 }, (_, i) =>
+            writeFile(join(root, 'file-' + i.toString().padStart(2, '0')), 'unique contents ' + i)));
+        const { files } = await source('working');
+        const previous = files.map((f, index) => ({ message: 'Draft ' + index, edits: f.edits.map(e => e.id), locked: index < 49 }));
+        const request = plannerRequest({ model: 'test', files, previous, guidance: '', convention: '' })('Revise');
+        const data = request.messages[0].content;
+        assert.ok(Array.isArray(data));
+        const { files: sent } = JSON.parse(data[0].text);
+        assert.deepEqual(sent.map((f: {path: string}) => f.path), ['file-49']);
+        assert.deepEqual(JSON.parse(String(request.messages[1].content)).previousDrafts[0],
+            { message: 'Draft 0', locked: true, paths: ['file-00'] });
+    });
+
     test('Recognizes explicit commit counts separately from file counts, approximate requests and ranges', () => {
         for (const [guidance, count] of [
-            ['拆分3个', 3], ['请把 5 个文件拆成三个提交，测试随实现。', 3], ['請拆成兩筆獨立提交', 2],
+            ['拆分3个', 3], ['不要漏掉测试并拆成3笔提交', 3], ['分三次提交', 3], ['请分 3 个 commit', 3],
+            ['拆成3个提交太多了，改成2个', 2], ['先拆成5笔提交，再改成3笔提交', 3], ['请把 5 个文件拆成三个提交，测试随实现。', 3], ['請拆成兩筆獨立提交', 2],
             ['提交数量：１２', 12], ['拆分成十一笔提交', 11], ['Make two commits', 2],
             ['Group the changes into exactly 3 atomic commits.', 3], ['split into three', 3], ['3 commits', 3],
             ['Split into 3 commits with tests in each.', 3], ['请按以下说明拆分3个提交', 3],
@@ -257,6 +283,15 @@ suite('Split commits', function () {
             async () => { calls++; return ''; }, () => {}), /6.*1.*5/);
         assert.equal(calls, 0);
 
+        // A follow-up without a new count must not silently discard the initial requirement.
+        assert.equal(result.session.requiredCount, 3);
+        await assert.rejects(planGroups({ ...ctx, previous: three, guidance: 'Put related work together' }, result.session,
+            async () => JSON.stringify({ commits: five }), () => {}, { mode: 'refine' }), /3.*5/);
+        const corrected = await planGroups({ ...ctx, previous: three, guidance: '改成2个' }, result.session,
+            async () => JSON.stringify({ commits: [five[0], { message: 'Rest', edits: [2,3,4,5] }] }), () => {}, { mode: 'refine' });
+        assert.equal(corrected.session.requiredCount, 2);
+        await assert.rejects(planGroups({ ...ctx, targetCount: 4 }, { instructions: [] },
+            async () => analysis(three), () => {}), /4.*3/);
         const previous = [three[0], { ...three[1], locked: true }, three[2]];
         await assert.rejects(planGroups({ ...ctx, previous, guidance: 'Make two commits' }, result.session,
             async () => { calls++; return ''; }, () => {}, { mode: 'refine' }), /2.*3.*5/);

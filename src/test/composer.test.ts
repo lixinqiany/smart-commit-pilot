@@ -560,6 +560,30 @@ suite('Split commits', function () {
         assert.equal(dependencyOrder(plan), undefined);
     });
 
+    test('Checks a shared declaration with each project’s own resolution and the current Git tree', async () => {
+        await writeFile(join(root, 'shared.d.ts'), 'export type Shared = string;\n');
+        for (const [project, type] of [['a', 'string'], ['b', 'number'], ['c', 'boolean']]) {
+            const folder = join(root, project);
+            await mkdir(folder);
+            await writeFile(join(folder, 'tsconfig.json'), JSON.stringify({ files: ['use.ts'], compilerOptions: {
+                module: 'Node16', lib: ['ES5'], types: [], skipLibCheck: true,
+                paths: { '@schema': ['./schema.d.ts'] }, strict: project === 'c',
+            } }));
+            await writeFile(join(folder, 'schema.d.ts'), 'export type Value = ' + type + ';\n');
+            await writeFile(join(folder, 'use.ts'), 'import type { Shared } from "../shared";\nexport const value: Shared = "ok";\n');
+        }
+        await git.run(['add', '.']);
+        await git.run(['commit', '-qm', 'Three TS projects']);
+        await writeFile(join(root, 'shared.d.ts'), 'export type { Value as Shared } from "@schema";\n');
+        const { snapshot, files } = await source('working');
+        const plan = await buildPlan(git, snapshot, files, [{ message: 'Use project types', edits: files[0].edits.map(e => e.id) }]);
+        const checked = await new SequenceValidator(git, new AbortController().signal).verify(plan, () => {});
+        const result = checked.drafts[0].check!;
+        assert.equal(result.skipped, undefined);
+        assert.deepEqual(checked.baseline?.issues, []);
+        assert.deepEqual(result.issues.map(({ file, code }) => [file, code]), [['b/use.ts', 'TS2322'], ['c/use.ts', 'TS2322']]);
+    });
+
     test('Reports a missing TypeScript baseline without counting unknown diagnostics as new or existing', async () => {
         await writeFile(join(root, 'tsconfig.json'), '{"compilerOptions":{"skipLibCheck":true,"types":[]}}');
         await writeFile(join(root, 'app.ts'), 'const n: number = "bad";\n');

@@ -26,6 +26,12 @@ export interface BranchDeletion {
     targets: RemoteDeletionTarget[];
 }
 
+export class LocalBranchNotMergedError extends Error {
+    constructor(branchName: string) {
+        super(vscode.l10n.t('Local branch {0} is not fully merged.', branchName));
+    }
+}
+
 export interface RemoteDeletionTarget {
     remote: string;
     ref: string;
@@ -296,12 +302,19 @@ export class GitService {
             if (target && (await this.#runGit(cwd, ['rev-parse', '--verify', branch.ref])).trim() !== branch.tip) {
                 throw new Error(vscode.l10n.t('Branch or upstream changed. Review the deletion again.'));
             }
-            await this.#runGit(cwd, ['branch', force ? '-D' : '-d', '--', branch.name]);
+            // Git has no distinct exit code for an unmerged branch. Pin the diagnostic
+            // language only for the safe local deletion whose refusal we recognize.
+            const env = !target && !force ? { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } : undefined;
+            await this.#runGit(cwd, ['branch', force ? '-D' : '-d', '--', branch.name], { env });
         } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (!target && !force && /^error: [Tt]he branch '(.+)' is not fully merged\.?$/m.exec(message)?.[1] === branch.name) {
+                report?.('delete_local_branch', { status: 'blocked', reason: 'unmerged_commits' });
+                throw new LocalBranchNotMergedError(branch.name);
+            }
             report?.('delete_local_branch', { status: 'failed' });
             if (!target) { throw error; }
             const remoteName = target.remote + '/' + target.ref.slice('refs/heads/'.length);
-            const message = error instanceof Error ? error.message : String(error);
             throw new Error(remoteStatus === 'already_absent'
                 ? vscode.l10n.t('Remote branch {0} was already gone. Could not finish deleting local {1}. {2}', remoteName, branch.name, message)
                 : vscode.l10n.t('Remote branch {0} was deleted. Could not finish deleting local {1}. {2}', remoteName, branch.name, message));
@@ -586,7 +599,7 @@ export class GitService {
     #runGit(
         cwd: string,
         args: readonly string[],
-        options: { stdin?: string; signal?: AbortSignal; maxOutputBytes?: number; onLine?: (line: string) => void } = {}
+        options: { stdin?: string; signal?: AbortSignal; maxOutputBytes?: number; onLine?: (line: string) => void; env?: NodeJS.ProcessEnv } = {}
     ): Promise<string> {
         const { stdin = '', signal, maxOutputBytes = MAX_GIT_OUTPUT_BYTES, onLine } = options;
         const gitPath = this.api.git.path;
@@ -594,6 +607,7 @@ export class GitService {
         return new Promise((resolve, reject) => {
             const child = spawn(gitPath, [...args], {
                 cwd,
+                env: options.env,
                 windowsHide: true,
                 signal,
                 stdio: [stdin.length > 0 ? 'pipe' : 'ignore', 'pipe', 'pipe'],

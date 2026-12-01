@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { basename } from 'node:path';
-import { GitService, BranchRef } from './GitService';
+import { GitService, BranchRef, LocalBranchNotMergedError } from './GitService';
 import { BRANCH_VIEW as VIEW, BranchMode, BranchNode, BranchTree, EMPTY_FILE_SCHEME, TreeNode } from './BranchTree';
 import { Repository } from './typings/git';
 import { commitFileDecorations } from './CommitFiles';
@@ -216,7 +216,24 @@ export class BranchesView implements vscode.Disposable {
             await TaskLog.run(this.log, 'delete_branch', {
                 repository: repo.rootUri.fsPath, branch: branch.name, force: selected.force,
                 remote: selected.target?.remote, remoteRef: selected.target?.ref,
-            }, task => this.git.deleteLocalBranch(repo, plan, selected, (step, detail) => task.progress(step, detail)));
+            }, async task => {
+                const report = task.progress.bind(task);
+                try {
+                    await this.git.deleteLocalBranch(repo, plan, selected, report);
+                } catch (error) {
+                    if (!(error instanceof LocalBranchNotMergedError)) { throw error; }
+                    const force = t('Force delete local branch');
+                    const choice = await vscode.window.showWarningMessage(error.message, {
+                        modal: true, detail: t('If you force delete this branch, unmerged commits may be lost.'),
+                    }, force);
+                    if (choice !== force) {
+                        task.stop('cancelled', 'unmerged_commits');
+                        return;
+                    }
+                    task.progress('confirm_force_delete', { force: true });
+                    await this.git.deleteLocalBranch(repo, plan, { force: true }, report);
+                }
+            });
         }
     }
 

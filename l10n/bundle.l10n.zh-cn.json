@@ -8,6 +8,8 @@
   "Choose what to delete": "选择删除范围",
   "Delete local branch": "仅删除本地分支",
   "Force delete local branch": "强制删除本地分支",
+  "Local branch {0} is not fully merged.": "本地分支 {0} 尚未完全合并。",
+  "If you force delete this branch, unmerged commits may be lost.": "强制删除此分支可能会丢失未合并的提交。",
   "Delete local and remote branches": "同时删除本地和远端分支",
   "Force delete local and remote branches": "强制删除本地和远端分支",
   "Delete {0} in this repository.": "仅从当前仓库删除 {0}。",

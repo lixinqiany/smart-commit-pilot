@@ -9,7 +9,7 @@ import { deletionItems } from '../modules/git/branchDeletionPicker';
 import { authorAvatar } from '../modules/git/authorAvatar';
 import { commitHover } from '../modules/git/commitHover';
 import { commitFileDecorations, commitFileRows } from '../modules/git/CommitFiles';
-import { GitService } from '../modules/git/GitService';
+import { GitService, LocalBranchNotMergedError } from '../modules/git/GitService';
 import { Repository } from '../modules/git/typings/git';
 
 suite('Branch panel', function () {
@@ -536,15 +536,24 @@ suite('Branch panel', function () {
         assert.equal(items[0].description, '-d');
         assert.equal(items[0].detail, vscode.l10n.t('No matching remote branch for {0} in the fetched refs.', 'delete/local'));
         assert.equal(items.at(-1)?.description, '--force');
-        await assert.rejects(service.deleteLocalBranch(repo, plan, localOnly));
+        const events: { step: string; status: string; reason?: string }[] = [];
+        await assert.rejects(service.deleteLocalBranch(repo, plan, localOnly, (step, detail) => events.push({ step, ...detail })),
+            error => error instanceof LocalBranchNotMergedError
+                && error.message === vscode.l10n.t('Local branch {0} is not fully merged.', 'delete/local'));
+        assert.deepEqual(events, [
+            { step: 'delete_remote_branch', status: 'skipped', reason: 'local_only' },
+            { step: 'delete_local_branch', status: 'blocked', reason: 'unmerged_commits' },
+        ]);
         assert.equal(git('rev-parse', ref), tip);
         git('update-ref', ref, base);
-        await assert.rejects(service.deleteLocalBranch(repo, plan, forced));
+        await assert.rejects(service.deleteLocalBranch(repo, plan, forced),
+            { message: vscode.l10n.t('Branch or upstream changed. Review the deletion again.') });
         git('update-ref', ref, tip);
         const worktree = join(dir, 'linked-worktree');
         git('worktree', 'add', '-q', worktree, 'delete/local');
         try {
-            await assert.rejects(service.deleteLocalBranch(repo, plan, forced));
+            await assert.rejects(service.deleteLocalBranch(repo, plan, forced),
+                { message: vscode.l10n.t('Branch {0} is checked out in a worktree.', 'delete/local') });
             assert.equal(git('rev-parse', ref), tip);
         } finally {
             git('worktree', 'remove', worktree);
